@@ -7,6 +7,6 @@
 
 # Scan data and local config: never commit real scanner output or keys.
 *.nessus
-!testdata/**/*.nessus
+!**/testdata/*.nessus
 .env
 *.audit.log

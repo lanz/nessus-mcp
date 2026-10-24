@@ -1,10 +1,13 @@
 // Copyright (C) 2026 Lance Duvall
+// Project: <https://github.com/lanz/nessus-mcp>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package server
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,7 +18,11 @@ func connect(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	serverT, clientT := mcp.NewInMemoryTransports()
-	ss, err := New().Connect(ctx, serverT, nil)
+	srv, err := New(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := srv.Connect(ctx, serverT, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}
@@ -36,6 +43,9 @@ func TestInitialize(t *testing.T) {
 	if init.ServerInfo.Version == "" {
 		t.Error("server version is empty")
 	}
+	if init.ServerInfo.WebsiteURL != ProjectURL {
+		t.Errorf("website = %q, want %q", init.ServerInfo.WebsiteURL, ProjectURL)
+	}
 	if init.Instructions == "" {
 		t.Error("instructions are empty")
 	}
@@ -46,8 +56,21 @@ func TestListTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
-	// No tools yet: the skeleton only proves the server starts and speaks MCP.
-	if len(res.Tools) != 0 {
-		t.Errorf("got %d tools, want 0", len(res.Tools))
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+			t.Errorf("%s: report tools must be marked read-only", tool.Name)
+		}
+	}
+	want := "report_compare report_findings report_hosts report_list report_plugin report_plugin_output report_summary"
+	if got := strings.Join(names, " "); got != want {
+		t.Errorf("tools = %s\nwant    %s", got, want)
+	}
+}
+
+func TestBadReportDir(t *testing.T) {
+	if _, err := New(Options{ReportDirs: []string{filepath.Join(t.TempDir(), "missing")}}); err == nil {
+		t.Error("a missing report directory should be a startup error")
 	}
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Lance Duvall
+# Project: <https://github.com/lanz/nessus-mcp>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Builds static release archives for every supported platform into dist/, plus SHA256SUMS.

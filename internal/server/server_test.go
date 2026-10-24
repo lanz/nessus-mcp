@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Lance Duvall
+// Project: <https://github.com/lanz/nessus-mcp>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package server
@@ -41,6 +42,9 @@ func TestInitialize(t *testing.T) {
 	}
 	if init.ServerInfo.Version == "" {
 		t.Error("server version is empty")
+	}
+	if init.ServerInfo.WebsiteURL != ProjectURL {
+		t.Errorf("website = %q, want %q", init.ServerInfo.WebsiteURL, ProjectURL)
 	}
 	if init.Instructions == "" {
 		t.Error("instructions are empty")

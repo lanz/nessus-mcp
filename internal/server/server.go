@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Lance Duvall
+// Project: <https://github.com/lanz/nessus-mcp>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package server builds the MCP server and registers its tools.
@@ -13,6 +14,9 @@ import (
 
 // Name is the server's MCP implementation name.
 const Name = "nessus-mcp"
+
+// ProjectURL is reported to MCP clients as the server's website.
+const ProjectURL = "https://github.com/lanz/nessus-mcp"
 
 const instructions = `Tools for a local Tenable Nessus scanner and for .nessus report files.
 For a .nessus file, start with report_summary, then use report_findings, report_hosts,
@@ -30,7 +34,7 @@ type Options struct {
 // New returns the MCP server with every tool registered.
 func New(opts Options) (*mcp.Server, error) {
 	s := mcp.NewServer(
-		&mcp.Implementation{Name: Name, Title: "Nessus MCP Server", Version: version.Get()},
+		&mcp.Implementation{Name: Name, Title: "Nessus MCP Server", Version: version.Get(), WebsiteURL: ProjectURL},
 		&mcp.ServerOptions{Instructions: instructions},
 	)
 	if err := tools.RegisterReports(s, tools.ReportOptions{Dirs: opts.ReportDirs}); err != nil {

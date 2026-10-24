@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Lance Duvall
+// Project: <https://github.com/lanz/nessus-mcp>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package tools

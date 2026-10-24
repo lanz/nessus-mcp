@@ -1,0 +1,27 @@
+<?xml version="1.0" ?>
+<!-- Synthetic follow-up to week1.nessus: one finding fixed, one new, one host not rescanned
+     and one host added. -->
+<NessusClientData_v2>
+<Policy><policyName>Weekly internal</policyName></Policy>
+<Report name="Weekly internal">
+<ReportHost name="192.0.2.10"><HostProperties>
+<tag name="host-ip">192.0.2.10</tag>
+<tag name="host-fqdn">web01.example.com</tag>
+<tag name="Credentialed_Scan">true</tag>
+</HostProperties>
+<ReportItem port="22" svc_name="ssh" protocol="tcp" severity="2" pluginID="200002" pluginName="SSH Weak Key Exchange Algorithms Enabled" pluginFamily="Misc.">
+<risk_factor>Medium</risk_factor>
+</ReportItem>
+<ReportItem port="8443" svc_name="www" protocol="tcp" severity="3" pluginID="200005" pluginName="TLS Version 1.0 Protocol Detection" pluginFamily="Service detection">
+<risk_factor>Medium</risk_factor>
+</ReportItem>
+</ReportHost>
+<ReportHost name="203.0.113.7"><HostProperties>
+<tag name="host-ip">203.0.113.7</tag>
+</HostProperties>
+<ReportItem port="80" svc_name="www" protocol="tcp" severity="1" pluginID="200004" pluginName="HTTP TRACE Method Allowed" pluginFamily="Web Servers">
+<risk_factor>Low</risk_factor>
+</ReportItem>
+</ReportHost>
+</Report>
+</NessusClientData_v2>

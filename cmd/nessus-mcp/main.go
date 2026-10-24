@@ -6,6 +6,11 @@
 //
 // It speaks MCP over stdio, so stdout carries only protocol messages. Diagnostics go to
 // stderr.
+//
+// Environment:
+//
+//	NESSUS_MCP_REPORT_DIRS  directories (separated like PATH) the report tools may read
+//	                        .nessus files from; unset allows any .nessus file
 package main
 
 import (
@@ -16,6 +21,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,9 +46,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	srv, err := server.New(server.Options{ReportDirs: filepath.SplitList(os.Getenv("NESSUS_MCP_REPORT_DIRS"))})
+	if err != nil {
+		fmt.Fprintln(stderr, server.Name+":", err)
+		return 1
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := server.New().Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
+	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, server.Name+":", err)
 		return 1
 	}

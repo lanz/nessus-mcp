@@ -1,0 +1,22 @@
+{
+  "folders": [
+    {"id": 2, "name": "Trash", "type": "trash", "custom": 0, "default_tag": 0, "unread_count": null},
+    {"id": 3, "name": "My Scans", "type": "main", "custom": 0, "default_tag": 1, "unread_count": null},
+    {"id": 5, "name": "DMZ", "type": "custom", "custom": 1, "default_tag": 0, "unread_count": null}
+  ],
+  "scans": [
+    {"id": 12, "uuid": "template-0001", "name": "Weekly DMZ", "status": "completed", "type": "local", "scan_type": "vuln",
+     "folder_id": 5, "owner": "analyst", "enabled": true, "rrules": "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO", "starttime": "20260105T020000",
+     "timezone": "UTC", "creation_date": 1767225600, "last_modification_date": 1767313200, "read": true, "shared": false,
+     "user_permissions": 128, "control": true, "live_results": 0, "agent_scan_launch_type": null},
+    {"id": 14, "uuid": "template-0002", "name": "Ad hoc web check", "status": "canceled", "type": "local", "scan_type": "vuln",
+     "folder_id": 3, "owner": "analyst", "enabled": false, "rrules": null, "starttime": null, "timezone": null,
+     "creation_date": 1767225600, "last_modification_date": 1767229200, "read": true, "shared": false,
+     "user_permissions": 128, "control": true, "live_results": 0, "agent_scan_launch_type": null},
+    {"id": 9, "uuid": "template-0003", "name": "Old test", "status": "completed", "type": "local", "scan_type": "vuln",
+     "folder_id": 2, "owner": "analyst", "enabled": false, "rrules": null, "starttime": null, "timezone": null,
+     "creation_date": 1764547200, "last_modification_date": 1764550800, "read": true, "shared": false,
+     "user_permissions": 128, "control": true, "live_results": 0, "agent_scan_launch_type": null}
+  ],
+  "timestamp": 1767313200
+}

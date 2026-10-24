@@ -18,6 +18,8 @@
 //	NESSUS_INSECURE         "true" to skip certificate verification (not recommended)
 //	NESSUS_MCP_REPORT_DIRS  directories (separated like PATH) the report tools may read
 //	                        .nessus files from; unset allows any .nessus file
+//	NESSUS_MCP_EXPORT_DIR   where scan_export writes files; defaults to the first report
+//	                        directory, and must be inside one when they're set
 package main
 
 import (
@@ -67,11 +69,13 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	reportDirs := filepath.SplitList(getenv("NESSUS_MCP_REPORT_DIRS"))
 	scanner := connect(ctx, *prefix, getenv, stderr)
-	srv, err := server.New(server.Options{
-		ReportDirs: filepath.SplitList(getenv("NESSUS_MCP_REPORT_DIRS")),
-		Scanner:    scanner,
-	})
+	scanner.ExportDir, scanner.ExportErr = tools.ExportDir(getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
+	if scanner.ExportErr != nil {
+		fmt.Fprintln(stderr, server.Name+":", scanner.ExportErr)
+	}
+	srv, err := server.New(server.Options{ReportDirs: reportDirs, Scanner: scanner})
 	if err != nil {
 		fmt.Fprintln(stderr, server.Name+":", err)
 		return 1

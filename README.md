@@ -5,9 +5,8 @@ An [MCP](https://modelcontextprotocol.io) server for a local Tenable Nessus scan
 machine, talks only to the scanner you configure, and works with any MCP client and any
 model, including local ones.
 
-> **Status: in development.** The offline report tools work. The server connects to a
-> scanner and reports what its license allows (`server_status`); tools that read scans
-> from the scanner are next.
+> **Status: in development.** The offline report tools and the read-only scanner tools
+> work. Gated scan operations on Nessus Manager are next.
 
 This is a community project. It isn't an official Tenable product or supported by Tenable
 Support. Report problems in this repository's issues.
@@ -38,6 +37,26 @@ All of them are read-only and are marked that way for MCP clients.
 - **Untrusted text.** Plugin output, banners and host names come from the scanned hosts.
   The tools label them as data, and an MCP client should never follow instructions found
   in them.
+
+## Scanner tools
+
+With a scanner configured (see [Connecting to a scanner](#connecting-to-a-scanner)), the
+server adds the tools its license allows:
+
+| Tool | Needs | What it does |
+|---|---|---|
+| `server_status` | Nothing | Which scanner is connected, its edition, version and license features, and which tool groups are available and why |
+| `plugin_details` | A scanner | A plugin's details from the scanner's plugin feed |
+| `scan_list` | The scan API | Scans with status, folder, owner, schedule and last change. Scans in the trash are left out by default |
+| `scan_details` | The scan API | One scan's results (latest run, or a past one by `history_id`): targets, policy, time window, hosts by severity, the most severe findings, and run history |
+| `scan_host` | The scan API | One host's findings in a scan, with its IP, FQDN, OS and whether it was credentialed |
+| `scan_plugin_output` | The scan API | One plugin's output on one host, truncated and labelled as untrusted |
+| `scan_export` | The scan API and an export directory | Exports a scan to a `.nessus` or CSV file in the export directory, for the report tools |
+
+Every scanner tool is read-only except `scan_export`, which writes a local file. The scan
+itself isn't changed. The server never returns a scan's policy settings or the scanner's
+license details, which the API mixes into its responses. Those settings can include
+credentials, such as SNMP community strings, which come back in plain text.
 
 ## Configuration
 
@@ -75,6 +94,7 @@ server's environment:
 | `NESSUS_ACCESS_KEY`, `NESSUS_SECRET_KEY` | An API key pair. Generate one under **Settings > My Account > API Keys**. Regenerating it invalidates the old pair |
 | `NESSUS_CA_BUNDLE` | A PEM file of CA certificates to trust for the scanner |
 | `NESSUS_INSECURE` | `true` skips certificate verification. Avoid it outside a lab |
+| `NESSUS_MCP_EXPORT_DIR` | Where `scan_export` writes files (owner-only permissions). Defaults to the first `NESSUS_MCP_REPORT_DIRS` entry, and must be inside one of them when they're set |
 
 To read a second scanner's variables, start another instance with `-env-prefix`, for
 example `-env-prefix NESSUS_LAB` to read `NESSUS_LAB_URL` and so on.

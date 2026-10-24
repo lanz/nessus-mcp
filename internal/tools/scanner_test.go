@@ -109,17 +109,17 @@ func on() *atomic.Bool {
 
 func TestStatusOffline(t *testing.T) {
 	out := status(t, &Scanner{})
-	if out.Configured || out.Mode != ModeOffline || !group(out, "report").Available || group(out, "scanner").Available {
+	if out.Configured || out.Mode != ModeOffline || !group(out, "report").Available || group(out, "scan").Available {
 		t.Errorf("offline status = %+v", out)
 	}
-	if !strings.Contains(group(out, "scanner").Reason, "NESSUS_URL") {
-		t.Errorf("reason = %q", group(out, "scanner").Reason)
+	if !strings.Contains(group(out, "scan").Reason, "NESSUS_URL") {
+		t.Errorf("reason = %q", group(out, "scan").Reason)
 	}
 }
 
 func TestStatusConfigError(t *testing.T) {
 	out := status(t, &Scanner{ConfigErr: errors.New("scanner configuration (NESSUS_*): the Nessus URL must use https")})
-	if !strings.Contains(out.Error, "https") || group(out, "scanner").Available || out.Mode != ModeUnavailable {
+	if !strings.Contains(out.Error, "https") || group(out, "scan").Available || out.Mode != ModeUnavailable {
 		t.Errorf("status = %+v", out)
 	}
 }
@@ -129,7 +129,7 @@ func TestStatusManager(t *testing.T) {
 	if out.Mode != ModeManager || out.Edition != "manager" || !out.ScanAPI || !out.Ready || out.Role != "standard" {
 		t.Errorf("status = %+v", out)
 	}
-	if !group(out, "scanner").Available || out.Note != "" || out.Error != "" {
+	if !group(out, "scan").Available || out.Note != "" || out.Error != "" {
 		t.Errorf("status = %+v", out)
 	}
 	for _, f := range []string{"agents", "scan_api"} {
@@ -145,7 +145,7 @@ func TestStatusRestrictedLicense(t *testing.T) {
 	if out.Mode != ModeRestricted || out.ScanAPI {
 		t.Errorf("status = %+v", out)
 	}
-	if g := group(out, "scanner"); g.Available || !strings.Contains(g.Reason, ".nessus") {
+	if g := group(out, "scan"); g.Available || !strings.Contains(g.Reason, ".nessus") {
 		t.Errorf("scanner group = %+v", g)
 	}
 }
@@ -163,7 +163,7 @@ func TestStatusKeysRejectedAtStartup(t *testing.T) {
 		t.Fatalf("detect err = %v", sc.DetectErr)
 	}
 	out := status(t, sc)
-	if !out.Reachable || !strings.Contains(out.Error, "401") || !strings.Contains(group(out, "scanner").Reason, "rejected the API keys") || out.Mode != ModeUnavailable {
+	if !out.Reachable || !strings.Contains(out.Error, "401") || !strings.Contains(group(out, "scan").Reason, "rejected the API keys") || out.Mode != ModeUnavailable {
 		t.Errorf("status = %+v", out)
 	}
 }

@@ -29,6 +29,10 @@ type Scanner struct {
 	ConfigErr error                // why the scanner configuration couldn't be used
 	Caps      *nessus.Capabilities // nil when detection failed
 	DetectErr error
+	// ExportDir is where scan_export writes files. Empty means scan_export isn't offered.
+	ExportDir string
+	// ExportErr is why the configured export directory can't be used.
+	ExportErr error
 }
 
 // Mode reports the server's mode.
@@ -56,8 +60,9 @@ func Mode(caps *nessus.Capabilities) string {
 // DetectTimeout bounds the startup and status checks.
 const DetectTimeout = 15 * time.Second
 
-// RegisterScanner adds the scanner status tool to s.
+// RegisterScanner adds server_status, and the scanner tools the license allows, to s.
 func RegisterScanner(s *mcp.Server, sc *Scanner) {
+	registerScanTools(s, sc)
 	f := false
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "server_status",
@@ -71,9 +76,10 @@ func RegisterScanner(s *mcp.Server, sc *Scanner) {
 type statusIn struct{}
 
 type toolGroup struct {
-	Name      string `json:"name"`
-	Available bool   `json:"available"`
-	Reason    string `json:"reason"`
+	Name      string   `json:"name"`
+	Tools     []string `json:"tools"`
+	Available bool     `json:"available"`
+	Reason    string   `json:"reason"`
 }
 
 type statusOut struct {
@@ -97,57 +103,72 @@ type statusOut struct {
 
 func (sc *Scanner) statusTool(ctx context.Context, _ *mcp.CallToolRequest, _ statusIn) (*mcp.CallToolResult, statusOut, error) {
 	out := statusOut{Configured: sc.Client != nil, Mode: sc.Mode()}
-	reports := toolGroup{Name: "report", Available: true, Reason: "always available: they read .nessus files and need no scanner"}
-	switch {
-	case sc.ConfigErr != nil:
+	if sc.ConfigErr != nil {
 		out.Error = sc.ConfigErr.Error()
-		out.ToolGroups = []toolGroup{reports, {Name: "scanner", Reason: "the scanner configuration is incomplete"}}
-		return nil, out, nil
-	case sc.Client == nil:
-		out.ToolGroups = []toolGroup{reports, {Name: "scanner", Reason: "no scanner is configured (set NESSUS_URL, NESSUS_ACCESS_KEY and NESSUS_SECRET_KEY)"}}
-		return nil, out, nil
 	}
-	out.Scanner = sc.Client.Host()
-
-	// Check live, so the answer reflects the scanner now, not at startup.
-	ctx, cancel := context.WithTimeout(ctx, DetectTimeout)
-	defer cancel()
-	live, err := nessus.Detect(ctx, sc.Client)
-	if err != nil {
-		out.Error = err.Error()
-		if errors.Is(err, nessus.ErrKeysRejected) {
+	if sc.Client != nil {
+		out.Scanner = sc.Client.Host()
+		// Check live, so the answer reflects the scanner now, not at startup.
+		ctx, cancel := context.WithTimeout(ctx, DetectTimeout)
+		defer cancel()
+		live, err := nessus.Detect(ctx, sc.Client)
+		if err != nil {
+			out.Error = err.Error()
+			out.Reachable = errors.Is(err, nessus.ErrKeysRejected)
+		} else {
 			out.Reachable = true
-		}
-	} else {
-		out.Reachable = true
-		out.Product, out.Edition, out.Version, out.PluginSet = live.Product, live.Edition, live.Version, live.PluginSet
-		out.Ready, out.User, out.Role, out.ScanAPI, out.Features = live.Ready, live.User, live.Role, live.ScanAPI, live.Features
-		if Mode(live) != Mode(sc.Caps) {
-			out.Note = "The scanner's license or reachability changed since this server started (mode now " + Mode(live) +
-				"). Restart the MCP server to update the available tools."
-		}
-		if !live.Ready {
-			out.Note += " The scanner is still loading plugins, so some results may be incomplete."
+			out.Product, out.Edition, out.Version, out.PluginSet = live.Product, live.Edition, live.Version, live.PluginSet
+			out.Ready, out.User, out.Role, out.ScanAPI, out.Features = live.Ready, live.User, live.Role, live.ScanAPI, live.Features
+			if Mode(live) != Mode(sc.Caps) {
+				out.Note = "The scanner's license or reachability changed since this server started (mode now " + Mode(live) +
+					"). Restart the MCP server to update the available tools."
+			}
+			if !live.Ready {
+				out.Note += " The scanner is still loading plugins, so some results may be incomplete."
+			}
 		}
 	}
-	out.ToolGroups = []toolGroup{reports, scannerGroup(sc)}
+	out.ToolGroups = sc.groups()
 	return nil, out, nil
 }
 
-// scannerGroup explains whether the scanner tools were registered at startup.
-func scannerGroup(sc *Scanner) toolGroup {
-	g := toolGroup{Name: "scanner"}
+// groups explains which tool groups were registered at startup, and why.
+func (sc *Scanner) groups() []toolGroup {
+	reports := toolGroup{Name: "report", Tools: reportToolNames, Available: true, Reason: "always available: they read .nessus files and need no scanner"}
+	plugin := toolGroup{Name: "plugin", Tools: pluginToolNames}
+	scan := toolGroup{Name: "scan", Tools: scanToolNames}
+	export := toolGroup{Name: "export", Tools: exportToolNames}
+
+	var why string
 	switch {
+	case sc.ConfigErr != nil:
+		why = "the scanner configuration is incomplete: " + sc.ConfigErr.Error()
+	case sc.Client == nil:
+		why = "no scanner is configured (set NESSUS_URL, NESSUS_ACCESS_KEY and NESSUS_SECRET_KEY)"
 	case sc.Caps == nil && errors.Is(sc.DetectErr, nessus.ErrKeysRejected):
-		g.Reason = "the scanner rejected the API keys at startup; fix them and restart the server"
+		why = "the scanner rejected the API keys at startup; fix them and restart the server"
 	case sc.Caps == nil:
-		g.Reason = "the scanner couldn't be reached at startup; restart the server once it's reachable"
-	case !sc.Caps.ScanAPI:
-		g.Reason = "this scanner's license doesn't include the scan API (common on Nessus Professional and Expert), " +
-			"so scan tools aren't offered. Export scans as .nessus files from the web UI and use the report tools"
-	default:
-		g.Available = true
-		g.Reason = "the license includes the scan API"
+		why = "the scanner couldn't be used at startup; restart the server once it's reachable"
 	}
-	return g
+	if why != "" {
+		plugin.Reason, scan.Reason, export.Reason = why, why, why
+		return []toolGroup{reports, plugin, scan, export}
+	}
+	plugin.Available, plugin.Reason = true, "the scanner is connected"
+	if !sc.Caps.ScanAPI {
+		scan.Reason = "this scanner's license doesn't include the scan API (common on Nessus Professional and Expert), " +
+			"so scan tools aren't offered. Export scans as .nessus files from the web UI and use the report tools"
+		export.Reason = scan.Reason
+		return []toolGroup{reports, plugin, scan, export}
+	}
+	scan.Available, scan.Reason = true, "the license includes the scan API"
+	switch {
+	case sc.ExportErr != nil:
+		export.Reason = sc.ExportErr.Error()
+	case sc.ExportDir == "":
+		export.Reason = "no export directory is configured (set NESSUS_MCP_EXPORT_DIR, or NESSUS_MCP_REPORT_DIRS)"
+	default:
+		export.Available, export.Reason = true, "exports are written to "+sc.ExportDir
+	}
+	return []toolGroup{reports, plugin, scan, export}
 }

@@ -1,0 +1,33 @@
+{
+  "info": {
+    "name": "Weekly DMZ", "status": "completed", "targets": "192.0.2.0/28, web01.example.com", "policy": "Advanced Scan",
+    "scanner_name": "Local Scanner", "scan_type": "local", "folder_id": 5, "hostcount": 2, "scan_start": 1767312000,
+    "scan_end": "Fri Jan  2 00:20:00 2026", "object_id": 12, "uuid": "run-0001", "edit_allowed": true, "user_permissions": 128,
+    "license_info": {"limit_enabled": true, "activation_code": "SHOULD-NEVER-APPEAR"},
+    "SNMP settings[entry]:Community name :": "SHOULD-NEVER-APPEAR-community",
+    "SSH settings[password]:SSH password :": "********",
+    "acls": [{"permissions": 128, "owner": 1, "type": "user", "name": "analyst"}]
+  },
+  "hosts": [
+    {"host_id": 2, "host_index": 0, "hostname": "192.0.2.10", "critical": 1, "high": 2, "medium": 3, "low": 0, "info": 20,
+     "progress": "100-100/200-200", "severity": 26, "score": 13230, "credential": "true", "severitycount": {"item": []},
+     "totalchecksconsidered": 0, "numchecksconsidered": 0, "scanprogresstotal": 100, "scanprogresscurrent": 100,
+     "offline_critical": 0, "offline_high": 0, "offline_medium": 0, "offline_low": 0, "offline_info": 0},
+    {"host_id": 3, "host_index": 1, "hostname": "web01.example.com", "critical": 0, "high": 0, "medium": 1, "low": 1, "info": 15,
+     "progress": "100-100/200-200", "severity": 17, "score": 120, "credential": "false", "severitycount": {"item": []},
+     "totalchecksconsidered": 0, "numchecksconsidered": 0, "scanprogresstotal": 100, "scanprogresscurrent": 100,
+     "offline_critical": 0, "offline_high": 0, "offline_medium": 0, "offline_low": 0, "offline_info": 0}
+  ],
+  "vulnerabilities": [
+    {"plugin_id": 19506, "plugin_name": "Nessus Scan Information", "plugin_family": "Settings", "severity": 0, "count": 2, "vpr_score": null, "epss_score": null, "cpe": null, "offline": false, "snoozed": 0, "score": null, "severity_index": 0, "vuln_index": 1},
+    {"plugin_id": 200001, "plugin_name": "Example HTTP Server < 2.4.60 Multiple Vulnerabilities", "plugin_family": "Web Servers", "severity": 4, "count": 1, "vpr_score": "8.4", "epss_score": "0.9123", "cpe": null, "offline": false, "snoozed": 0, "score": null, "severity_index": 1, "vuln_index": 2},
+    {"plugin_id": 200002, "plugin_name": "SSH Weak Key Exchange Algorithms Enabled", "plugin_family": "Misc.", "severity": 2, "count": 2, "vpr_score": null, "epss_score": null, "cpe": null, "offline": false, "snoozed": 0, "score": null, "severity_index": 2, "vuln_index": 3}
+  ],
+  "history": [
+    {"history_id": 101, "uuid": "run-0000", "status": "completed", "type": "local", "creation_date": 1766707200, "last_modification_date": 1766710800, "alt_targets_used": false, "owner": "analyst", "owner_id": 1, "schedule_type": "public", "scheduler": 0, "node_id": null, "node_name": null, "node_host": null, "node_uuid": null, "scan_group": null},
+    {"history_id": 102, "uuid": "run-0001", "status": "completed", "type": "local", "creation_date": 1767312000, "last_modification_date": 1767313200, "alt_targets_used": false, "owner": "analyst", "owner_id": 1, "schedule_type": "public", "scheduler": 0, "node_id": null, "node_name": null, "node_host": null, "node_uuid": null, "scan_group": null}
+  ],
+  "compliance": [], "comphosts": [], "filters": [], "saved_filters": [], "notes": null,
+  "remediations": {"remediations": null, "num_hosts": 2, "num_cves": 0, "num_impacted_hosts": 0, "num_remediated_cves": 0},
+  "prioritization": {"plugins": [], "threat_level": 0}
+}

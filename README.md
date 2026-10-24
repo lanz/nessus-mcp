@@ -5,8 +5,9 @@ An [MCP](https://modelcontextprotocol.io) server for a local Tenable Nessus scan
 machine, talks only to the scanner you configure, and works with any MCP client and any
 model, including local ones.
 
-> **Status: in development.** The offline report tools work. Tools that talk to a live
-> scanner are next.
+> **Status: in development.** The offline report tools work. The server connects to a
+> scanner and reports what its license allows (`server_status`); tools that read scans
+> from the scanner are next.
 
 This is a community project. It isn't an official Tenable product or supported by Tenable
 Support. Report problems in this repository's issues.
@@ -62,6 +63,40 @@ claude mcp add nessus --env NESSUS_MCP_REPORT_DIRS=/home/me/nessus-reports -- /p
 
 Other clients (Cursor, VS Code, Codex, Gemini CLI) take the same command and environment
 in their own MCP configuration.
+
+### Connecting to a scanner
+
+Without a scanner, only the report tools are available. To connect one, add these to the
+server's environment:
+
+| Variable | Meaning |
+|---|---|
+| `NESSUS_URL` | The scanner, for example `https://nessus.example.com:8834` |
+| `NESSUS_ACCESS_KEY`, `NESSUS_SECRET_KEY` | An API key pair. Generate one under **Settings > My Account > API Keys**. Regenerating it invalidates the old pair |
+| `NESSUS_CA_BUNDLE` | A PEM file of CA certificates to trust for the scanner |
+| `NESSUS_INSECURE` | `true` skips certificate verification. Avoid it outside a lab |
+
+To read a second scanner's variables, start another instance with `-env-prefix`, for
+example `-env-prefix NESSUS_LAB` to read `NESSUS_LAB_URL` and so on.
+
+**TLS.** Certificates are verified. Nessus usually presents a certificate signed by its own
+CA, which you can download from `https://<scanner>:8834/getcert`. Pass that file as
+`NESSUS_CA_BUNDLE`, and use the host name in the certificate in `NESSUS_URL`. An IP
+address won't match it. Requests go straight to the scanner: the server ignores proxy
+settings, so the API keys never pass through a proxy, and it never follows redirects.
+
+**Modes.** At startup the server reads the scanner's edition and license and picks a mode.
+`server_status` shows the mode and why each group of tools is or isn't available.
+
+| Mode | When | Scanner tools |
+|---|---|---|
+| `manager` | Nessus Manager | Offered |
+| `scan-api` | Professional or Expert whose license includes the scan API | Offered |
+| `restricted` | The license doesn't include the scan API. This is common on Professional and Expert | None. Export scans from the web UI and use the report tools |
+| `unavailable` | A scanner is configured but couldn't be used at startup (bad keys, unreachable, TLS) | None until the server restarts |
+| `offline` | No scanner is configured | None |
+
+The server never works around a license that doesn't include the scan API.
 
 ## Design
 

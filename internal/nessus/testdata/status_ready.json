@@ -1,0 +1,27 @@
+{
+  "code": 200,
+  "detailed_status": {
+    "audit_warehouse_status": {
+      "message": null,
+      "status": "ready"
+    },
+    "db_status": {
+      "progress": null,
+      "status": "ready"
+    },
+    "engine_status": {
+      "progress": 100,
+      "status": "ready"
+    },
+    "feed_status": {
+      "progress": 100,
+      "status": "ready"
+    },
+    "login_status": "allow"
+  },
+  "initLevel": 4,
+  "pluginData": true,
+  "pluginSet": true,
+  "progress": null,
+  "status": "ready"
+}

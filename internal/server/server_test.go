@@ -60,10 +60,10 @@ func TestListTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
-			t.Errorf("%s: report tools must be marked read-only", tool.Name)
+			t.Errorf("%s: read tools must be marked read-only", tool.Name)
 		}
 	}
-	want := "report_compare report_findings report_hosts report_list report_plugin report_plugin_output report_summary"
+	want := "report_compare report_findings report_hosts report_list report_plugin report_plugin_output report_summary server_status"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("tools = %s\nwant    %s", got, want)
 	}

@@ -1,0 +1,12 @@
+# Build output
+/dist/
+/nessus-mcp
+/nessus-mcp.exe
+*.test
+*.out
+
+# Scan data and local config: never commit real scanner output or keys.
+*.nessus
+!testdata/**/*.nessus
+.env
+*.audit.log

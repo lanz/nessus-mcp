@@ -1,0 +1,3 @@
+# Keep LF everywhere: shell scripts break with CRLF, and gofmt expects LF.
+* text=auto eol=lf
+*.nessus -text

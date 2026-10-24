@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Tenable, Inc.
+// Copyright (C) 2026 Lance Duvall
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package main

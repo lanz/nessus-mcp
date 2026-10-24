@@ -50,8 +50,7 @@ CI runs the same checks on every pull request.
 
 ## License
 
-Copyright (C) 2026 Tenable, Inc. Author: Lance Duvall
-([@lanz](https://github.com/lanz)).
+Copyright (C) 2026 Lance Duvall ([@lanz](https://github.com/lanz)).
 
 This program is free software: you can redistribute it and/or modify it under the terms of
 the GNU General Public License as published by the Free Software Foundation, either

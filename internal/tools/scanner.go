@@ -33,6 +33,8 @@ type Scanner struct {
 	ExportDir string
 	// ExportErr is why the configured export directory can't be used.
 	ExportErr error
+	// Writes configures the tools that change the scanner. Nil means they're off.
+	Writes *Writes
 }
 
 // Mode reports the server's mode.
@@ -63,6 +65,7 @@ const DetectTimeout = 15 * time.Second
 // RegisterScanner adds server_status, and the scanner tools the license allows, to s.
 func RegisterScanner(s *mcp.Server, sc *Scanner) {
 	registerScanTools(s, sc)
+	registerWriteTools(s, sc)
 	f := false
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "server_status",
@@ -138,6 +141,7 @@ func (sc *Scanner) groups() []toolGroup {
 	plugin := toolGroup{Name: "plugin", Tools: pluginToolNames}
 	scan := toolGroup{Name: "scan", Tools: scanToolNames}
 	export := toolGroup{Name: "export", Tools: exportToolNames}
+	write := toolGroup{Name: "write", Tools: writeToolNames, Reason: sc.writeReason()}
 
 	var why string
 	switch {
@@ -152,14 +156,17 @@ func (sc *Scanner) groups() []toolGroup {
 	}
 	if why != "" {
 		plugin.Reason, scan.Reason, export.Reason = why, why, why
-		return []toolGroup{reports, plugin, scan, export}
+		if sc.Writes != nil && sc.Writes.Enabled {
+			write.Reason = why
+		}
+		return []toolGroup{reports, plugin, scan, export, write}
 	}
 	plugin.Available, plugin.Reason = true, "the scanner is connected"
 	if !sc.Caps.ScanAPI {
 		scan.Reason = "this scanner's license doesn't include the scan API (common on Nessus Professional and Expert), " +
 			"so scan tools aren't offered. Export scans as .nessus files from the web UI and use the report tools"
 		export.Reason = scan.Reason
-		return []toolGroup{reports, plugin, scan, export}
+		return []toolGroup{reports, plugin, scan, export, write}
 	}
 	scan.Available, scan.Reason = true, "the license includes the scan API"
 	switch {
@@ -170,5 +177,31 @@ func (sc *Scanner) groups() []toolGroup {
 	default:
 		export.Available, export.Reason = true, "exports are written to "+sc.ExportDir
 	}
-	return []toolGroup{reports, plugin, scan, export}
+	write.Available = write.Reason == ""
+	if write.Available {
+		write.Reason = "enabled; targets are limited to the allowlist and every action is confirmed and written to " + sc.Writes.Audit.Path()
+	}
+	return []toolGroup{reports, plugin, scan, export, write}
+}
+
+// writeReason says why the write tools aren't offered, or "" when they are.
+func (sc *Scanner) writeReason() string {
+	w := sc.Writes
+	switch {
+	case w == nil || !w.Enabled:
+		return "off (set NESSUS_MCP_ENABLE_WRITES=true, with NESSUS_MCP_ALLOWED_TARGETS, to enable them on Nessus Manager)"
+	case w.Err != nil:
+		return w.Err.Error()
+	case sc.Caps != nil && !sc.Caps.IsManager():
+		return "only offered on Nessus Manager"
+	case sc.Caps != nil && !sc.Caps.ScanAPI:
+		return "the license doesn't include the scan API"
+	case w.Allow.Empty():
+		return "NESSUS_MCP_ALLOWED_TARGETS is empty"
+	case w.Audit == nil:
+		return "the audit log isn't available"
+	case sc.Caps == nil:
+		return "the scanner couldn't be used at startup"
+	}
+	return ""
 }

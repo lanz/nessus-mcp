@@ -1,0 +1,11 @@
+{
+  "info": {"host-ip": "192.0.2.10", "host-fqdn": "app01.example.com", "netbios-name": "APP01",
+           "operating-system": "Linux Kernel 6.8 on Ubuntu 24.04\nLinux Kernel 6.8", "host_start": "Fri Jan  2 00:00:00 2026",
+           "host_end": "Fri Jan  2 00:20:00 2026", "credentialed_scan": "true", "mac-address": "00:00:5e:00:53:01"},
+  "vulnerabilities": [
+    {"host_id": 2, "plugin_id": 19506, "plugin_name": "Nessus Scan Information", "plugin_family": "Settings", "severity": 0, "count": 1, "vpr_score": null, "epss_score": null, "cpe": null, "offline": false, "snoozed": 0, "score": null, "severity_index": 0, "vuln_index": 1},
+    {"host_id": 2, "plugin_id": 200001, "plugin_name": "Example HTTP Server < 2.4.60 Multiple Vulnerabilities", "plugin_family": "Web Servers", "severity": 4, "count": 1, "vpr_score": "8.4", "epss_score": "0.9123", "cpe": null, "offline": false, "snoozed": 0, "score": null, "severity_index": 1, "vuln_index": 2},
+    {"host_id": 2, "plugin_id": 200002, "plugin_name": "SSH Weak Key Exchange Algorithms Enabled", "plugin_family": "Misc.", "severity": 2, "count": 1, "vpr_score": null, "epss_score": null, "cpe": null, "offline": false, "snoozed": 0, "score": null, "severity_index": 2, "vuln_index": 3}
+  ],
+  "compliance": []
+}

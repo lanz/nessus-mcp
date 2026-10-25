@@ -179,3 +179,38 @@ func (rf *reportFiles) list(dir string) ([]string, error) {
 	}
 	return out, nil
 }
+
+// ExportDir resolves the scan_export directory: dir, or the first report directory when
+// dir is empty. It must exist, and when report directories are set it must be inside
+// one, so the report tools can read what's exported. It returns "" when neither is set.
+func ExportDir(dir string, reportDirs []string) (string, error) {
+	var nonEmpty []string
+	for _, d := range reportDirs {
+		if strings.TrimSpace(d) != "" {
+			nonEmpty = append(nonEmpty, d)
+		}
+	}
+	if strings.TrimSpace(dir) == "" {
+		if len(nonEmpty) == 0 {
+			return "", nil
+		}
+		dir = nonEmpty[0]
+	}
+	real, err := realPath(dir)
+	if err != nil {
+		return "", fmt.Errorf("the export directory %s doesn't exist", dir)
+	}
+	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("the export directory %s isn't a directory", dir)
+	}
+	if len(nonEmpty) > 0 {
+		rf, err := newReportFiles(nonEmpty)
+		if err != nil {
+			return "", err
+		}
+		if !rf.allowed(real) {
+			return "", errors.New("NESSUS_MCP_EXPORT_DIR must be inside one of NESSUS_MCP_REPORT_DIRS, so the report tools can read the exports")
+		}
+	}
+	return real, nil
+}

@@ -12,6 +12,7 @@
 package nessus
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -57,6 +58,7 @@ type Client struct {
 	agent   string
 	retries int
 	http    *http.Client
+	stream  *http.Client                               // for downloads: no overall timeout; the caller's context bounds it
 	sleep   func(context.Context, time.Duration) error // replaced in tests
 }
 
@@ -119,6 +121,12 @@ func New(cfg Config) (*Client, error) {
 				return errors.New("the scanner sent a redirect, which isn't followed")
 			},
 		},
+		stream: &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("the scanner sent a redirect, which isn't followed")
+			},
+		},
 		sleep: sleepCtx,
 	}, nil
 }
@@ -162,22 +170,59 @@ func IsUnavailable(err error) bool {
 // Get calls GET path (relative to the scanner root) and decodes the JSON response into
 // out, which may be nil.
 func (c *Client) Get(ctx context.Context, path string, query url.Values, out any) error {
-	return c.do(ctx, http.MethodGet, path, query, true, out)
+	return c.do(ctx, http.MethodGet, path, query, nil, true, out)
 }
 
 // GetAnonymous is Get without the API keys, for the scanner's public endpoints.
 func (c *Client) GetAnonymous(ctx context.Context, path string, out any) error {
-	return c.do(ctx, http.MethodGet, path, nil, false, out)
+	return c.do(ctx, http.MethodGet, path, nil, nil, false, out)
 }
 
-func (c *Client) do(ctx context.Context, method, path string, query url.Values, auth bool, out any) error {
+// Post sends body as JSON to path and decodes the JSON response into out. POSTs are
+// never retried, so a request the scanner acted on isn't repeated.
+func (c *Client) Post(ctx context.Context, path string, query url.Values, body, out any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, path, query, data, true, out)
+}
+
+// Download streams the body of GET path into w, up to limit bytes, and returns how many
+// bytes it wrote. It isn't retried: Nessus export downloads work only once.
+func (c *Client) Download(ctx context.Context, path string, w io.Writer, limit int64) (int64, error) {
 	path = strings.TrimLeft(path, "/")
+	resp, err := c.sendWith(ctx, c.stream, http.MethodGet, c.url(path, nil), nil, true)
+	if err != nil {
+		return 0, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return 0, c.read(resp, http.MethodGet, path, nil)
+	}
+	defer resp.Body.Close()
+	n, err := io.Copy(w, io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return n, fmt.Errorf("downloading /%s: %w", path, err)
+	}
+	if n > limit {
+		return n, fmt.Errorf("the download is larger than %d MB", limit>>20)
+	}
+	return n, nil
+}
+
+func (c *Client) url(path string, query url.Values) string {
 	u := *c.base
 	u.Path = c.base.Path + "/" + path
 	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte, auth bool, out any) error {
+	path = strings.TrimLeft(path, "/")
+	target := c.url(path, query)
 	var lastErr error
 	for attempt := 0; ; attempt++ {
-		resp, err := c.send(ctx, method, u.String(), auth)
+		resp, err := c.sendWith(ctx, c.http, method, target, body, auth)
 		if err == nil {
 			err = c.read(resp, method, path, out)
 			if err == nil {
@@ -195,19 +240,26 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 }
 
-func (c *Client) send(ctx context.Context, method, rawURL string, auth bool) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
+func (c *Client) sendWith(ctx context.Context, hc *http.Client, method, rawURL string, body []byte, auth bool) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, reader)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if c.agent != "" {
 		req.Header.Set("User-Agent", c.agent)
 	}
 	if auth {
 		req.Header.Set("X-ApiKeys", c.keys)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, connectionError(c.base.Host, err)
 	}

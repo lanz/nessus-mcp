@@ -101,3 +101,64 @@ func (c *Client) ControlScan(ctx context.Context, scanID int, action string) err
 	}
 	return c.Post(ctx, fmt.Sprintf("scans/%d/%s", scanID, action), nil, map[string]any{}, nil)
 }
+
+// ScanTargets is what a scan is configured to scan, from GET /editor/scan/{id}.
+type ScanTargets struct {
+	Text string // the text target list, as configured
+	// Unverifiable is set when some targets aren't in Text: an uploaded target file, an
+	// asset list or target group, or an agent scan.
+	Unverifiable string
+}
+
+// Targets reads a scan's configured targets. GET /scans/{id} doesn't show them for a scan
+// that has never run, so the scan editor is the source.
+func (c *Client) Targets(ctx context.Context, scanID int) (*ScanTargets, error) {
+	var ed struct {
+		IsAgent  bool `json:"is_agent"`
+		Settings map[string]struct {
+			Inputs []struct {
+				ID      string `json:"id"`
+				Default any    `json:"default"`
+			} `json:"inputs"`
+		} `json:"settings"`
+	}
+	if err := c.Get(ctx, fmt.Sprintf("editor/scan/%d", scanID), nil, &ed); err != nil {
+		return nil, err
+	}
+	t := &ScanTargets{}
+	if ed.IsAgent {
+		t.Unverifiable = "it's an agent scan"
+	}
+	for _, section := range ed.Settings {
+		for _, in := range section.Inputs {
+			switch in.ID {
+			case "text_targets":
+				if s, ok := in.Default.(string); ok {
+					t.Text = s
+				}
+			case "file_targets", "asset_lists", "target_groups", "tag_targets":
+				if !empty(in.Default) && t.Unverifiable == "" {
+					t.Unverifiable = "it uses " + map[string]string{
+						"file_targets": "an uploaded target file", "asset_lists": "asset lists",
+						"target_groups": "target groups", "tag_targets": "tag targets",
+					}[in.ID]
+				}
+			}
+		}
+	}
+	return t, nil
+}
+
+func empty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return x == ""
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	}
+	return false
+}

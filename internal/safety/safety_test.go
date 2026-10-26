@@ -36,7 +36,7 @@ func TestAllowlist(t *testing.T) {
 	}
 	refused := []string{
 		"192.0.2.0/23",               // larger than the allowlist
-		"203.0.113.200",                  //
+		"203.0.113.200",              //
 		"198.51.100.9-198.51.100.12", // starts outside
 		"198.51.100.0/24",            //
 		"203.0.113.6",                //

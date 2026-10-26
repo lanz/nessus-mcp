@@ -1,0 +1,103 @@
+// Copyright (C) 2026 Lance Duvall
+// Project: <https://github.com/lanz/nessus-mcp>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nessus
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// Template is a scan template from GET /editor/scan/templates.
+type Template struct {
+	UUID         string `json:"uuid"`
+	Name         string `json:"name"`  // short name, e.g. "basic"
+	Title        string `json:"title"` // e.g. "Basic Network Scan"
+	Description  string `json:"desc"`
+	IsAgent      bool   `json:"is_agent"`
+	IsWAS        bool   `json:"is_was"`
+	ManagerOnly  bool   `json:"manager_only"`
+	Subscription bool   `json:"subscription_only"`
+	Unsupported  bool   `json:"unsupported"`
+	Licensed     *bool  `json:"license_fulfilled"` // nil when the scanner doesn't say
+}
+
+// NetworkScan reports whether the template scans network targets this server can check
+// against the allowlist. Agent and web application templates target other things.
+func (t Template) NetworkScan() bool {
+	return !t.IsAgent && !t.IsWAS && !t.Unsupported && (t.Licensed == nil || *t.Licensed)
+}
+
+// Templates lists the scan templates.
+func (c *Client) Templates(ctx context.Context) ([]Template, error) {
+	var out struct {
+		Templates []Template `json:"templates"`
+	}
+	if err := c.Get(ctx, "editor/scan/templates", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Templates, nil
+}
+
+// NewScan is what CreateScan needs.
+type NewScan struct {
+	TemplateUUID string
+	Name         string
+	Targets      string
+	Description  string
+	FolderID     int
+}
+
+// CreateScan creates a scan, disabled and unscheduled, and returns its ID. It doesn't
+// launch it.
+func (c *Client) CreateScan(ctx context.Context, s NewScan) (int, error) {
+	settings := map[string]any{
+		"name":         s.Name,
+		"text_targets": s.Targets,
+		"enabled":      false,
+		"description":  s.Description,
+	}
+	if s.FolderID > 0 {
+		settings["folder_id"] = s.FolderID
+	}
+	var out struct {
+		Scan struct {
+			ID int `json:"id"`
+		} `json:"scan"`
+	}
+	if err := c.Post(ctx, "scans", nil, map[string]any{"uuid": s.TemplateUUID, "settings": settings}, &out); err != nil {
+		return 0, err
+	}
+	if out.Scan.ID == 0 {
+		return 0, errors.New("the scanner didn't return the new scan's ID")
+	}
+	return out.Scan.ID, nil
+}
+
+// LaunchScan starts a scan, optionally against altTargets instead of its configured
+// targets, and returns the run's UUID.
+func (c *Client) LaunchScan(ctx context.Context, scanID int, altTargets []string) (string, error) {
+	body := map[string]any{}
+	if len(altTargets) > 0 {
+		body["alt_targets"] = altTargets
+	}
+	var out struct {
+		ScanUUID string `json:"scan_uuid"`
+	}
+	if err := c.Post(ctx, fmt.Sprintf("scans/%d/launch", scanID), nil, body, &out); err != nil {
+		return "", err
+	}
+	return out.ScanUUID, nil
+}
+
+// ControlScan pauses, resumes or stops a running scan.
+func (c *Client) ControlScan(ctx context.Context, scanID int, action string) error {
+	switch action {
+	case "pause", "resume", "stop":
+	default:
+		return fmt.Errorf("unknown scan action %q", action)
+	}
+	return c.Post(ctx, fmt.Sprintf("scans/%d/%s", scanID, action), nil, map[string]any{}, nil)
+}

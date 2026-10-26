@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,38 @@ func TestConnectReportsConfigProblems(t *testing.T) {
 		}
 		if strings.Contains(errOut.String(), "secret") && name != "missing keys" {
 			t.Errorf("%s: stderr %q", name, errOut.String())
+		}
+	}
+}
+
+func TestWritesConfig(t *testing.T) {
+	audit := filepath.Join(t.TempDir(), "audit.log")
+	cases := []struct {
+		name    string
+		env     map[string]string
+		enabled bool
+		err     string
+	}{
+		{"unset", map[string]string{}, false, ""},
+		{"false", map[string]string{"NESSUS_MCP_ENABLE_WRITES": "false"}, false, ""},
+		{"not a bool", map[string]string{"NESSUS_MCP_ENABLE_WRITES": "maybe"}, false, "true or false"},
+		{"no allowlist", map[string]string{"NESSUS_MCP_ENABLE_WRITES": "true"}, true, "NESSUS_MCP_ALLOWED_TARGETS"},
+		{"bad allowlist", map[string]string{"NESSUS_MCP_ENABLE_WRITES": "true", "NESSUS_MCP_ALLOWED_TARGETS": "192.0.2.0/33"}, true, "NESSUS_MCP_ALLOWED_TARGETS"},
+		{"ok", map[string]string{"NESSUS_MCP_ENABLE_WRITES": "1", "NESSUS_MCP_ALLOWED_TARGETS": "192.0.2.0/28", "NESSUS_MCP_AUDIT_LOG": audit}, true, ""},
+	}
+	for _, c := range cases {
+		w := writes(func(k string) string { return c.env[k] })
+		if w.Enabled != c.enabled {
+			t.Errorf("%s: enabled = %v", c.name, w.Enabled)
+		}
+		switch {
+		case c.err == "" && w.Err != nil:
+			t.Errorf("%s: unexpected error %v", c.name, w.Err)
+		case c.err != "" && (w.Err == nil || !strings.Contains(w.Err.Error(), c.err)):
+			t.Errorf("%s: error %v, want %q", c.name, w.Err, c.err)
+		}
+		if c.name == "ok" && (w.Allow.Empty() || w.Audit == nil || w.Audit.Path() != audit) {
+			t.Errorf("ok: %+v", w)
 		}
 	}
 }

@@ -6,7 +6,8 @@ machine, talks only to the scanner you configure, and works with any MCP client 
 model, including local ones.
 
 > **Status: in development.** The offline report tools and the read-only scanner tools
-> work. Gated scan operations on Nessus Manager are next.
+> work. The gated write tools for Nessus Manager are new and haven't been run against a
+> live scanner yet.
 
 This is a community project. It isn't an official Tenable product or supported by Tenable
 Support. Report problems in this repository's issues.
@@ -51,12 +52,47 @@ server adds the tools its license allows:
 | `scan_details` | The scan API | One scan's results (latest run, or a past one by `history_id`): targets, policy, time window, hosts by severity, the most severe findings, and run history |
 | `scan_host` | The scan API | One host's findings in a scan, with its IP, FQDN, OS and whether it was credentialed |
 | `scan_plugin_output` | The scan API | One plugin's output on one host, truncated and labelled as untrusted |
+| `scan_templates` | The scan API | The scan templates, and which are network scan templates `scan_create` accepts |
 | `scan_export` | The scan API and an export directory | Exports a scan to a `.nessus` or CSV file in the export directory, for the report tools |
 
 Every scanner tool is read-only except `scan_export`, which writes a local file. The scan
 itself isn't changed. The server never returns a scan's policy settings or the scanner's
 license details, which the API mixes into its responses. Those settings can include
 credentials, such as SNMP community strings, which come back in plain text.
+
+## Write tools (Nessus Manager)
+
+These change the scanner, so they're **off by default** and offered only on Nessus
+Manager:
+
+| Tool | What it does |
+|---|---|
+| `scan_create` | Creates a scan from a network scan template, disabled and unscheduled. It doesn't launch it |
+| `scan_launch` | Launches a scan now, optionally against `alt_targets` |
+| `scan_pause`, `scan_resume` | Pauses or resumes a running scan |
+| `scan_stop` | Stops a scan early (marked destructive: the run ends with partial results) |
+
+Every call passes three checks:
+
+1. **Target allowlist.** Every target must be inside `NESSUS_MCP_ALLOWED_TARGETS`.
+   - Entries can be IPs, CIDR blocks, ranges, host names, and `*.domain` wildcards for
+     subdomains.
+   - Anything the server can't parse is refused.
+   - So is a scan whose targets it can't read: target groups, uploaded target files and
+     agent scans. Launch those from the web UI, or pass `alt_targets`.
+   - Resuming a scan re-checks its targets.
+   - Host names are matched by name. The server doesn't resolve them, so the allowlist
+     should include every name you expect a scan to use.
+2. **Confirmation.** Clients that can show prompts get a confirmation question on every
+   call. Without prompts, the first call returns a dry run with the plan, and the action
+   happens only when the call is repeated with `confirm: true`.
+   - That relies on the client asking you before it runs a tool, which most do for tools
+     that aren't read-only.
+3. **Audit log.** Every attempt is appended to the audit log as a JSON line: done,
+   declined, refused, dry run or failed. If the log can't be written, nothing is changed.
+
+Deleting scans, users and API keys, changing settings, and restarting or updating the
+scanner aren't offered at all.
 
 ## Configuration
 
@@ -94,6 +130,9 @@ server's environment:
 | `NESSUS_ACCESS_KEY`, `NESSUS_SECRET_KEY` | An API key pair. Generate one under **Settings > My Account > API Keys**. Regenerating it invalidates the old pair |
 | `NESSUS_CA_BUNDLE` | A PEM file of CA certificates to trust for the scanner |
 | `NESSUS_INSECURE` | `true` skips certificate verification. Avoid it outside a lab |
+| `NESSUS_MCP_ENABLE_WRITES` | `true` turns on the write tools (Nessus Manager only) |
+| `NESSUS_MCP_ALLOWED_TARGETS` | Required with writes: the targets they may scan, comma-separated |
+| `NESSUS_MCP_AUDIT_LOG` | Where write attempts are recorded. Defaults to `nessus-mcp/audit.log` in the user's config directory |
 | `NESSUS_MCP_EXPORT_DIR` | Where `scan_export` writes files (owner-only permissions). Defaults to the first `NESSUS_MCP_REPORT_DIRS` entry, and must be inside one of them when they're set |
 
 To read a second scanner's variables, start another instance with `-env-prefix`, for
@@ -110,7 +149,7 @@ settings, so the API keys never pass through a proxy, and it never follows redir
 
 | Mode | When | Scanner tools |
 |---|---|---|
-| `manager` | Nessus Manager | Offered |
+| `manager` | Nessus Manager | Offered. Write tools too, when enabled |
 | `scan-api` | Professional or Expert whose license includes the scan API | Offered |
 | `restricted` | The license doesn't include the scan API. This is common on Professional and Expert | None. Export scans from the web UI and use the report tools |
 | `unavailable` | A scanner is configured but couldn't be used at startup (bad keys, unreachable, TLS) | None until the server restarts |

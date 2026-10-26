@@ -47,7 +47,29 @@ func newWriteScanner(t *testing.T, edition string) *writeScanner {
 		"/scans/14": `{"info": {"name": "Running", "status": "running", "targets": "192.0.2.5"}}`,
 		"/scans/15": `{"info": {"name": "Paused", "status": "paused", "targets": "192.0.2.5"}}`,
 		"/scans/16": `{"info": {"name": "Too wide", "status": "completed", "targets": "192.0.2.0/24"}}`,
-		"/scans/17": `{"info": {"name": "Paused, no targets", "status": "paused", "targets": ""}}`,
+		"/scans/17": `{"info": {"name": "Paused, uses a file", "status": "paused", "targets": ""}}`,
+		"/scans/18": `{"info": {"name": "Agent scan", "status": "empty"}}`,
+		"/scans/19": `{"info": {"name": "Never run", "status": "empty"}}`,
+		"/scans/20": `{"info": {"name": "Processing results", "status": "processing"}}`,
+	}
+	// The scan editor holds the configured targets; /scans/{id} doesn't for a scan that
+	// has never run.
+	editor := func(targets string, file any, agent bool) string {
+		f, _ := json.Marshal(file)
+		return `{"is_agent": ` + jsonNumberBool(agent) + `, "settings": {"basic": {"inputs": [
+			{"id": "name", "default": "x"}, {"id": "text_targets", "type": "textarea", "default": "` + targets + `"},
+			{"id": "file_targets", "type": "file", "default": ` + string(f) + `}]}}}`
+	}
+	editors := map[string]string{
+		"/editor/scan/12": editor("192.0.2.0/28, lab01.example.com", nil, false),
+		"/editor/scan/13": editor("", "targets.txt", false),
+		"/editor/scan/14": editor("192.0.2.5", nil, false),
+		"/editor/scan/15": editor("192.0.2.5", nil, false),
+		"/editor/scan/16": editor("192.0.2.0/24", nil, false),
+		"/editor/scan/17": editor("192.0.2.5", "more.txt", false),
+		"/editor/scan/18": editor("192.0.2.5", nil, true),
+		"/editor/scan/19": editor("192.0.2.9", nil, false),
+		"/editor/scan/20": editor("192.0.2.9", nil, false),
 	}
 	ws := &writeScanner{}
 	ws.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +102,10 @@ func newWriteScanner(t *testing.T, edition string) *writeScanner {
 				{"uuid": "uuid-basic", "name": "basic", "title": "Basic Network Scan", "is_agent": false, "is_was": false, "unsupported": false, "license_fulfilled": true},
 				{"uuid": "uuid-agent", "name": "agent_basic", "title": "Basic Agent Scan", "is_agent": true, "is_was": false, "unsupported": false, "license_fulfilled": true}]}`))
 		default:
+			if body, ok := editors[r.URL.Path]; ok {
+				_, _ = w.Write([]byte(body))
+				return
+			}
 			if body, ok := scans[r.URL.Path]; ok {
 				_, _ = w.Write([]byte(body))
 				return
@@ -306,8 +332,9 @@ func TestAllowlistRefusals(t *testing.T) {
 		{"scan_create", map[string]any{"name": "x", "template": "basic", "targets": "0.0.0.0/0", "confirm": true}, "outside the allowlist"},
 		{"scan_launch", map[string]any{"scan_id": 16, "confirm": true}, "192.0.2.0/24"},
 		{"scan_launch", map[string]any{"scan_id": 12, "alt_targets": []string{"203.0.113.9"}, "confirm": true}, "203.0.113.9"},
-		{"scan_launch", map[string]any{"scan_id": 13, "confirm": true}, "can't be read"},
-		{"scan_resume", map[string]any{"scan_id": 17, "confirm": true}, "can't be read"},
+		{"scan_launch", map[string]any{"scan_id": 13, "confirm": true}, "uploaded target file"},
+		{"scan_launch", map[string]any{"scan_id": 18, "confirm": true}, "agent scan"},
+		{"scan_resume", map[string]any{"scan_id": 17, "confirm": true}, "uploaded target file"},
 	}
 	for _, c := range cases {
 		if msg := call(t, env.cs, c.tool, c.args, nil); !strings.Contains(msg, c.want) {
@@ -338,6 +365,7 @@ func TestScanStateChecks(t *testing.T) {
 	env := writeSession(t, "manager", enabledWrites(t, lab), nil)
 	for tool, args := range map[string]map[string]any{
 		"scan_launch": {"scan_id": 14, "confirm": true}, // already running
+		"scan_create": {"name": "", "template": "basic", "targets": "192.0.2.5", "confirm": true},
 		"scan_pause":  {"scan_id": 12, "confirm": true}, // completed
 		"scan_resume": {"scan_id": 14, "confirm": true}, // running, not paused
 		"scan_stop":   {"scan_id": 12, "confirm": true}, // completed
@@ -404,5 +432,34 @@ func TestAuditFailureBlocksTheAction(t *testing.T) {
 	}
 	if len(env.ws.postsTo("/scans/14/pause")) != 0 {
 		t.Error("a pause was sent although it couldn't be audited")
+	}
+}
+
+func jsonNumberBool(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+func TestLaunchNeverRunScanUsesEditorTargets(t *testing.T) {
+	// A scan that has never run shows no targets in /scans/{id}; the editor has them.
+	env := writeSession(t, "manager", enabledWrites(t, lab), nil)
+	var out writeOut
+	call(t, env.cs, "scan_launch", map[string]any{"scan_id": 19}, &out)
+	if !out.DryRun || !strings.Contains(out.Plan, "192.0.2.9") {
+		t.Fatalf("dry run = %+v", out)
+	}
+	call(t, env.cs, "scan_launch", map[string]any{"scan_id": 19, "confirm": true}, &out)
+	if !out.Done || len(env.ws.postsTo("/scans/19/launch")) != 1 {
+		t.Errorf("launch = %+v", out)
+	}
+}
+
+func TestNoRelaunchWhileProcessing(t *testing.T) {
+	// Seen live: a run goes through "processing" after it stops or finishes.
+	env := writeSession(t, "manager", enabledWrites(t, lab), nil)
+	if msg := call(t, env.cs, "scan_launch", map[string]any{"scan_id": 20, "confirm": true}, nil); !strings.Contains(msg, "processing") {
+		t.Errorf("launch while processing: %q", msg)
 	}
 }

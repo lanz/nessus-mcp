@@ -263,18 +263,17 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 	if err != nil {
 		return nil, writeOut{}, scannerError(err, fmt.Sprintf("scan %d", in.ScanID))
 	}
-	targets := strings.TrimSpace(d.Info.Targets)
+	var targets string
 	if len(in.AltTargets) > 0 {
 		targets = strings.Join(in.AltTargets, ", ")
-	}
-	if targets == "" {
-		// Target groups, uploaded files and agent scans don't show their targets here.
-		err := errors.New("this scan's targets can't be read (it may use target groups, an uploaded file or agents), so they can't be checked against the allowlist. Pass alt_targets, or launch it from the web UI")
-		_ = wt.record("scan_launch", in.ScanID, "", "refused", err.Error())
-		return nil, writeOut{}, err
+	} else {
+		var err error
+		if targets, err = wt.configuredTargets(ctx, "scan_launch", in.ScanID); err != nil {
+			return nil, writeOut{}, err
+		}
 	}
 	switch d.Info.Status {
-	case "running", "pending", "paused", "resuming", "pausing", "stopping":
+	case "running", "pending", "paused", "resuming", "pausing", "stopping", "processing":
 		return nil, writeOut{}, fmt.Errorf("scan %d is %s; it can't be launched again until it finishes", in.ScanID, d.Info.Status)
 	}
 	plan := fmt.Sprintf("Launch scan %d (%q) now against %s. This sends scan traffic to those targets.", in.ScanID, d.Info.Name, targets)
@@ -287,6 +286,28 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 	}
 	return nil, writeOut{Done: true, Plan: plan, ScanID: in.ScanID, RunUUID: run, AuditLog: wt.audit.Path(),
 		Message: "Launched. Follow its progress with scan_details."}, nil
+}
+
+// configuredTargets returns the scan's configured text targets, or a refusal when some of
+// its targets can't be checked against the allowlist.
+func (wt *writeTools) configuredTargets(ctx context.Context, tool string, scanID int) (string, error) {
+	t, err := wt.c.Targets(ctx, scanID)
+	if err != nil {
+		return "", scannerError(err, fmt.Sprintf("scan %d's configuration", scanID))
+	}
+	text := strings.TrimSpace(t.Text)
+	reason := t.Unverifiable
+	if reason == "" && text == "" {
+		reason = "it has no text targets"
+	}
+	if reason != "" {
+		err := fmt.Errorf("scan %d's targets can't be checked against the allowlist (%s). Pass alt_targets, or use the web UI", scanID, reason)
+		if rerr := wt.record(tool, scanID, text, "refused", err.Error()); rerr != nil {
+			return "", rerr
+		}
+		return "", err
+	}
+	return text, nil
 }
 
 // ---- scan_pause, scan_resume, scan_stop
@@ -325,8 +346,8 @@ func (wt *writeTools) control(action string) mcp.ToolHandlerFor[controlIn, write
 		// Resuming restarts traffic, so its targets are re-checked against the allowlist.
 		targets := ""
 		if action == "resume" {
-			if targets = strings.TrimSpace(d.Info.Targets); targets == "" {
-				return nil, writeOut{}, fmt.Errorf("scan %d's targets can't be read, so they can't be checked against the allowlist; resume it from the web UI", in.ScanID)
+			if targets, err = wt.configuredTargets(ctx, tool, in.ScanID); err != nil {
+				return nil, writeOut{}, err
 			}
 		}
 		if ok, res, out, err := wt.gate(req, tool, in.ScanID, targets, plan, in.Confirm); !ok {

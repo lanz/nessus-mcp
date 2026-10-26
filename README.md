@@ -5,9 +5,8 @@ An [MCP](https://modelcontextprotocol.io) server for a local Tenable Nessus scan
 machine, talks only to the scanner you configure, and works with any MCP client and any
 model, including local ones.
 
-> **Status: in development.** The offline report tools and the read-only scanner tools
-> work. The gated write tools for Nessus Manager are new and haven't been run against a
-> live scanner yet.
+> **Status: in development.** The offline report tools, the read-only scanner tools and
+> the gated write tools for Nessus Manager all work against live scanners.
 
 This is a community project. It isn't an official Tenable product or supported by Tenable
 Support. Report problems in this repository's issues.
@@ -78,8 +77,10 @@ Every call passes three checks:
    - Entries can be IPs, CIDR blocks, ranges, host names, and `*.domain` wildcards for
      subdomains.
    - Anything the server can't parse is refused.
-   - So is a scan whose targets it can't read: target groups, uploaded target files and
-     agent scans. Launch those from the web UI, or pass `alt_targets`.
+   - A scan's configured targets are read from the scan editor, because a scan that
+     has never run doesn't report them anywhere else.
+   - A scan whose targets can't all be checked is refused: uploaded target files, target
+     groups and agent scans. Launch those from the web UI, or pass `alt_targets`.
    - Resuming a scan re-checks its targets.
    - Host names are matched by name. The server doesn't resolve them, so the allowlist
      should include every name you expect a scan to use.

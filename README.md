@@ -199,3 +199,9 @@ Copyright (C) 2026 Lance Duvall ([@lanz](https://github.com/lanz)).
 This program is free software: you can redistribute it and/or modify it under the terms of
 the GNU General Public License as published by the Free Software Foundation, either
 version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+## Disclaimer
+
+This is an independent open source community project. It is not an official Tenable
+product and is not affiliated with, sponsored by, endorsed by, or supported by
+Tenable, Inc.

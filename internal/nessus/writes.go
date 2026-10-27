@@ -108,6 +108,9 @@ type ScanTargets struct {
 	// Unverifiable is set when some targets aren't in Text: an uploaded target file, an
 	// asset list or target group, or an agent scan.
 	Unverifiable string
+	// TextInput is false when the editor has no text target field at all, as for imported
+	// scan results, which have no configured targets.
+	TextInput bool
 }
 
 // Targets reads a scan's configured targets. GET /scans/{id} doesn't show them for a scan
@@ -133,6 +136,7 @@ func (c *Client) Targets(ctx context.Context, scanID int) (*ScanTargets, error) 
 		for _, in := range section.Inputs {
 			switch in.ID {
 			case "text_targets":
+				t.TextInput = true
 				if s, ok := in.Default.(string); ok {
 					t.Text = s
 				}

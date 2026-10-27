@@ -29,6 +29,9 @@ type fakeScan struct {
 	file    any // file_targets
 	agent   bool
 	status  int // HTTP status for the editor; 0 means 200
+	// imported: the editor has no target fields, and the targets are only in the
+	// results (GET /scans/{id}), as for imported scan results.
+	imported bool
 }
 
 // findSession serves a scan list and one editor response per scan.
@@ -65,12 +68,19 @@ func findSession(t *testing.T, scans []fakeScan, editorCalls *atomic.Int32) *mcp
 			_, _ = w.Write([]byte(`{"status":"ready"}`))
 		case p == "/scans":
 			_, _ = w.Write(listJSON)
+		case strings.HasPrefix(p, "/scans/") && editors["/editor/scan"+strings.TrimPrefix(p, "/scans")].imported:
+			targets, _ := json.Marshal(editors["/editor/scan"+strings.TrimPrefix(p, "/scans")].targets)
+			fmt.Fprintf(w, `{"info": {"name": "x", "status": "imported", "targets": %s}, "hosts": []}`, targets)
 		case strings.HasPrefix(p, "/editor/scan/"):
 			editorCalls.Add(1)
 			s, ok := editors[p]
 			if !ok || s.status != 0 {
 				w.WriteHeader(map[bool]int{true: s.status, false: http.StatusNotFound}[ok])
 				_, _ = w.Write([]byte(`{"error":"denied"}`))
+				return
+			}
+			if s.imported {
+				_, _ = w.Write([]byte(`{"is_agent": false, "settings": {"basic": {"inputs": [{"id": "name", "default": "x"}, {"id": "description", "default": ""}]}}}`))
 				return
 			}
 			targets, _ := json.Marshal(s.targets)
@@ -103,6 +113,7 @@ var findScans = []fakeScan{
 	{id: 7, name: "Old, in trash", folder: 2, targets: "192.0.2.5"},
 	{id: 8, name: "Not allowed", folder: 3, status: http.StatusForbidden},
 	{id: 9, name: "Range and file", folder: 3, targets: "192.0.2.1-20", file: "more.txt"},
+	{id: 10, name: "Imported results", folder: 3, targets: "192.0.2.0/26", imported: true},
 }
 
 func findTarget(t *testing.T, cs *mcp.ClientSession, args map[string]any) findTargetOut {
@@ -135,8 +146,12 @@ func TestFindTargetByAddress(t *testing.T) {
 	cs := findSession(t, findScans, &calls)
 	out := findTarget(t, cs, map[string]any{"target": "192.0.2.5"})
 	got := matchedIDs(out)
-	if len(got) != 3 || got[1].Targets[0].Relation != "contains" || got[2].Targets[0].Relation != "exact" || got[9].Targets[0].Relation != "contains" {
+	if len(got) != 4 || got[1].Targets[0].Relation != "contains" || got[2].Targets[0].Relation != "exact" ||
+		got[9].Targets[0].Relation != "contains" || got[10].Targets[0].Relation != "contains" {
 		t.Fatalf("matches: %+v", out.Matches)
+	}
+	if !strings.Contains(got[10].Note, "Imported scan results") {
+		t.Errorf("an imported scan's match should say its targets come from the results: %q", got[10].Note)
 	}
 	if got[1].Targets[0].Target != "192.0.2.0/24" || len(got[1].Targets) != 1 {
 		t.Errorf("scan 1 should match only its /24: %+v", got[1].Targets)
@@ -159,7 +174,7 @@ func TestFindTargetByAddress(t *testing.T) {
 	if _, ok := un[1]; ok {
 		t.Error("a matched scan shouldn't also be listed as not checked")
 	}
-	if out.ScansTotal != 8 || out.ScansChecked != 8 || calls.Load() != 8 {
+	if out.ScansTotal != 9 || out.ScansChecked != 9 || calls.Load() != 9 {
 		t.Errorf("trash should be skipped: total %d checked %d editor calls %d", out.ScansTotal, out.ScansChecked, calls.Load())
 	}
 	if !strings.Contains(out.Note, "Search for the host's name too") {
@@ -171,7 +186,7 @@ func TestFindTargetByNetworkAndTrash(t *testing.T) {
 	cs := findSession(t, findScans, new(atomic.Int32))
 	out := findTarget(t, cs, map[string]any{"target": "192.0.2.0/28", "include_trash": true})
 	got := matchedIDs(out)
-	want := map[int]string{1: "contains", 2: "within", 7: "within", 9: "overlaps"}
+	want := map[int]string{1: "contains", 2: "within", 7: "within", 9: "overlaps", 10: "contains"}
 	if len(got) != len(want) {
 		t.Fatalf("matches: %+v", out.Matches)
 	}
@@ -201,7 +216,7 @@ func TestFindTargetLimitsAndInput(t *testing.T) {
 	var calls atomic.Int32
 	cs := findSession(t, findScans, &calls)
 	out := findTarget(t, cs, map[string]any{"target": "192.0.2.5", "max_scans": 2})
-	if out.ScansChecked != 2 || calls.Load() != 2 || !strings.Contains(out.Note, "2 most recently changed of 8") {
+	if out.ScansChecked != 2 || calls.Load() != 2 || !strings.Contains(out.Note, "2 most recently changed of 9") {
 		t.Errorf("checked %d, editor calls %d, note %q", out.ScansChecked, calls.Load(), out.Note)
 	}
 	for _, bad := range []map[string]any{

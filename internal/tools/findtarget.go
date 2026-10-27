@@ -103,9 +103,11 @@ func (st *scanTools) findTarget(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	out.ScansChecked = len(scans)
 
-	// Each scan's targets are in its editor settings, one request per scan.
+	// Each scan's targets are in its editor settings, one request per scan. Imported scan
+	// results have no configured targets there, so their results' target list is used.
 	targets := make([]*nessus.ScanTargets, len(scans))
 	errs := make([]error, len(scans))
+	imported := make([]bool, len(scans))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, findWorkers)
 	for i, s := range scans {
@@ -120,6 +122,12 @@ func (st *scanTools) findTarget(ctx context.Context, _ *mcp.CallToolRequest, in 
 				return
 			}
 			targets[i], errs[i] = st.c.Targets(ctx, s.ID)
+			if errs[i] == nil && !targets[i].TextInput && targets[i].Unverifiable == "" {
+				var d *nessus.ScanDetails
+				if d, errs[i] = st.c.Scan(ctx, s.ID, 0); errs[i] == nil {
+					targets[i].Text, imported[i] = d.Info.Targets, true
+				}
+			}
 		}()
 	}
 	wg.Wait()
@@ -157,7 +165,10 @@ func (st *scanTools) findTarget(ctx context.Context, _ *mcp.CallToolRequest, in 
 		}
 		if len(hits) > 0 {
 			m := findMatch{ScanID: s.ID, Name: s.Name, Status: s.Status, Folder: folders[s.FolderID].Name, Schedule: schedule(s), Targets: hits}
-			if targets[i].Unverifiable != "" {
+			switch {
+			case imported[i]:
+				m.Note = "Imported scan results: these are the targets of the scan that produced them, which this scanner doesn't run."
+			case targets[i].Unverifiable != "":
 				m.Note = "Also has targets that weren't checked: " + targets[i].Unverifiable + "."
 			}
 			out.Matches = append(out.Matches, m)

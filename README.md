@@ -52,12 +52,33 @@ server adds the tools its license allows:
 | `scan_host` | The scan API | One host's findings in a scan, with its IP, FQDN, OS and whether it was credentialed |
 | `scan_plugin_output` | The scan API | One plugin's output on one host, truncated and labelled as untrusted |
 | `scan_templates` | The scan API | The scan templates, and which are network scan templates `scan_create` accepts |
+| `scan_find_target` | The scan API | Which scans target an IP address, CIDR block, range or host name, and how each matches. Scans it can't check are listed separately (see below) |
 | `scan_export` | The scan API and an export directory | Exports a scan to a `.nessus` or CSV file in the export directory, for the report tools |
 
 Every scanner tool is read-only except `scan_export`, which writes a local file. The scan
 itself isn't changed. The server never returns a scan's policy settings or the scanner's
 license details, which the API mixes into its responses. Those settings can include
 credentials, such as SNMP community strings, which come back in plain text.
+
+### Finding the scans that target a host
+
+`scan_find_target` answers "is this host in any scan, and which?" It reads each scan's
+configured targets from the scan editor, one request per scan, most recently changed
+first (200 by default, up to 2,000 with `max_scans`). It returns only the targets that
+matched, never other settings. Each match says how it relates to the query: `exact`,
+`contains` (a CIDR or range that includes it), `within` (part of the range you asked
+about), or `overlaps`. Host names match exactly, or as `possible` when the short names
+agree and one side has no domain.
+
+- **Nothing is resolved through DNS.** An address matches only targets written as
+  addresses, and a host name only targets written as host names. Search for both.
+- **Scans it can't check are listed under `not_checked`, with the reason:** an uploaded
+  target file, target groups, an agent scan, host-name targets when you searched by
+  address, link6 discovery, targets it couldn't parse, or settings the API user isn't
+  allowed to read. "Not checked" means it might target the host, not that it doesn't.
+- Accepted target formats are the ones Nessus accepts: addresses, CIDR blocks, netmasks,
+  ranges (`192.0.2.1-20`), octet ranges (`192.0.2-3.1-20`), host names, `name[address]`
+  and IPv6.
 
 ## Write tools (Nessus Manager)
 

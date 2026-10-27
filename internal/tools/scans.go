@@ -29,7 +29,7 @@ const (
 
 // Tool names, by group.
 var (
-	scanToolNames   = []string{"scan_list", "scan_details", "scan_host", "scan_plugin_output", "scan_templates"}
+	scanToolNames   = []string{"scan_list", "scan_details", "scan_host", "scan_plugin_output", "scan_templates", "scan_find_target"}
 	pluginToolNames = []string{"plugin_details"}
 	exportToolNames = []string{"scan_export"}
 )
@@ -80,6 +80,13 @@ func registerScanTools(s *mcp.Server, sc *Scanner) {
 		Description: "List the scanner's scan templates (name, title, UUID) and whether each is a network scan template that scan_create accepts.",
 		Annotations: readOnlyTool("Scan templates"),
 	}, st.templates)
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "scan_find_target",
+		Description: "Find the scans whose configured targets include an IP address, CIDR block, address range or host name, " +
+			"and how each matches. Scans whose targets can't be checked (uploaded target files, target groups, agent scans, " +
+			"host names when searching by address) are listed separately. Nothing is resolved through DNS.",
+		Annotations: readOnlyTool("Find scans by target"),
+	}, st.findTarget)
 	if st.exportDir == "" {
 		return
 	}

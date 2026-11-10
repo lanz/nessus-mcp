@@ -41,6 +41,12 @@ func fullScanner(t *testing.T, edition string, scanAPI bool) *httptest.Server {
 		"/scans/12/hosts/2":                "host_12_2.json",
 		"/scans/12/hosts/2/plugins/200001": "plugin_output_12_2_200001.json",
 		"/plugins/plugin/200001":           "plugin_200001.json",
+		"/plugins/families":                "plugin_families.json",
+		"/plugins/families/1":              "plugin_family_1.json",
+		"/policies":                        "policies.json",
+		"/scanners":                        "scanners.json",
+		"/scanners/1/agents":               "agents.json",
+		"/scanners/1/agent-groups":         "agent_groups.json",
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

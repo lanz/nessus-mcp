@@ -1,0 +1,4 @@
+{"policies": [
+  {"id": 21, "name": "Weekly internal scan", "description": "Credentialed scan of the lab network", "template_uuid": "ab4bacd2-05f6-425c-9d79-3ba3940ad1c24e51e1f403febe40", "owner": "reader", "shared": 1, "visibility": "shared", "creation_date": 1761955200, "last_modification_date": 1762300800},
+  {"id": 22, "name": "Discovery only", "description": "", "template_uuid": "bbd4f805-3966-d464-b2d1-0079eb89d69708c3a05ec2812bcf", "owner": "reader", "shared": 0, "visibility": "private", "creation_date": 1761955200, "last_modification_date": 1761955200}
+]}

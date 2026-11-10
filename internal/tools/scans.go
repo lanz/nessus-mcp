@@ -30,7 +30,7 @@ const (
 // Tool names, by group.
 var (
 	scanToolNames   = []string{"scan_list", "scan_details", "scan_host", "scan_plugin_output", "scan_templates", "scan_find_target"}
-	pluginToolNames = []string{"plugin_details"}
+	pluginToolNames = []string{"plugin_details", "plugin_families"}
 	exportToolNames = []string{"scan_export"}
 )
 

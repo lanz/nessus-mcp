@@ -47,6 +47,8 @@ server adds the tools its license allows:
 |---|---|---|
 | `server_status` | Nothing | Which scanner is connected, its edition, version and license features, and which tool groups are available and why |
 | `plugin_details` | A scanner | A plugin's details from the scanner's plugin feed |
+| `plugin_families` | A scanner | The plugin families with how many plugins each holds, or one family's plugins, filtered by name |
+| `policy_list` | A scanner | The scan policies: name, description, template, owner, sharing, and dates |
 | `scan_list` | The scan API | Scans with status, folder, owner, schedule and last change. Scans in the trash are left out by default |
 | `scan_details` | The scan API | One scan's results (latest run, or a past one by `history_id`): targets, policy, time window, hosts by severity, the most severe findings, and run history |
 | `scan_host` | The scan API | One host's findings in a scan, with its IP, FQDN, OS and whether it was credentialed |
@@ -55,9 +57,19 @@ server adds the tools its license allows:
 | `scan_find_target` | The scan API | Which scans target an IP address, CIDR block, range or host name, and how each matches. Scans it can't check are listed separately (see below) |
 | `scan_export` | The scan API and an export directory | Exports a scan to a `.nessus` or CSV file in the export directory, for the report tools |
 
+On Nessus Manager, three more tools cover its scanners and agents:
+
+| Tool | What it does |
+|---|---|
+| `scanner_list` | The manager and its linked scanners: name, type, status, versions, plugin set, last connection, and load |
+| `agent_list` | Linked agents: status, IP, platform, version, groups, and last connection and scan, least recently seen first. Filters by status, group, name or IP, and `not_seen_days`, to find agents that stopped checking in |
+| `agent_group_list` | The agent groups, with how many agents each holds |
+
+On Nessus 10.12 and later, listing agents and agent groups needs an administrator.
+
 Every scanner tool is read-only except `scan_export`, which writes a local file. The scan
 itself isn't changed. The server never returns a scan's policy settings or the scanner's
-license details, which the API mixes into its responses. Those settings can include
+license details, keys, or tokens, which the API mixes into its responses. Those settings can include
 credentials, such as SNMP community strings, which come back in plain text.
 
 ### Finding the scans that target a host
@@ -79,6 +91,16 @@ agree and one side has no domain.
 - Accepted target formats are the ones Nessus accepts: addresses, CIDR blocks, netmasks,
   ranges (`192.0.2.1-20`), octet ranges (`192.0.2-3.1-20`), host names, `name[address]`
   and IPv6.
+
+## Prompts
+
+Prompts appear as slash commands in clients that support them. Each points the model at the right tools for the scanner it's connected to, falling back to the report tools:
+
+| Prompt | Arguments | What it does |
+|---|---|---|
+| `triage-scan` | `scan`: a scan ID, or a `.nessus` file | A prioritized list of what to fix first, on which hosts, and why |
+| `what-changed` | `before` and `after`: two `.nessus` files, or a scan ID alone to compare its last two runs | The new, fixed, and still-open findings |
+| `stale-agents` | `days` (default 7) | Nessus Manager only: the agents that haven't connected for that long, by group and platform |
 
 ## Write tools (Nessus Manager)
 

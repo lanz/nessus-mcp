@@ -1,0 +1,4 @@
+{"groups": [
+  {"agents_count": 1, "name": "Web servers", "owner_name": "reader", "owner": "reader", "shared": 1, "user_permissions": 128, "timestamp": 1762300800, "last_modification_date": 1762300800, "creation_date": 1761955200, "owner_id": 2, "id": 1},
+  {"agents_count": 1, "name": "Databases", "owner_name": "reader", "owner": "reader", "shared": 0, "user_permissions": 128, "timestamp": 1762300800, "last_modification_date": 1762300800, "creation_date": 1761955200, "owner_id": 2, "id": 2}
+]}

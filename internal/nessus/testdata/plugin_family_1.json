@@ -1,0 +1,5 @@
+{"plugins": [
+  {"id": 300003, "name": "Example Windows Remote Desktop Weakness"},
+  {"id": 300001, "name": "Example Windows SMB Signing Not Required"},
+  {"id": 300002, "name": "Example Windows Update Missing"}
+], "name": "Windows", "id": 1}

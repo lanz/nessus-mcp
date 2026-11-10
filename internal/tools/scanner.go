@@ -65,6 +65,7 @@ const DetectTimeout = 15 * time.Second
 // RegisterScanner adds server_status, and the scanner tools the license allows, to s.
 func RegisterScanner(s *mcp.Server, sc *Scanner) {
 	registerScanTools(s, sc)
+	registerInventoryTools(s, sc)
 	registerWriteTools(s, sc)
 	f := false
 	mcp.AddTool(s, &mcp.Tool{
@@ -139,6 +140,8 @@ func (sc *Scanner) statusTool(ctx context.Context, _ *mcp.CallToolRequest, _ sta
 func (sc *Scanner) groups() []toolGroup {
 	reports := toolGroup{Name: "report", Tools: reportToolNames, Available: true, Reason: "always available: they read .nessus files and need no scanner"}
 	plugin := toolGroup{Name: "plugin", Tools: pluginToolNames}
+	policy := toolGroup{Name: "policy", Tools: policyToolNames}
+	manager := toolGroup{Name: "manager", Tools: managerToolNames}
 	scan := toolGroup{Name: "scan", Tools: scanToolNames}
 	export := toolGroup{Name: "export", Tools: exportToolNames}
 	write := toolGroup{Name: "write", Tools: writeToolNames, Reason: sc.writeReason()}
@@ -155,18 +158,24 @@ func (sc *Scanner) groups() []toolGroup {
 		why = "the scanner couldn't be used at startup; restart the server once it's reachable"
 	}
 	if why != "" {
-		plugin.Reason, scan.Reason, export.Reason = why, why, why
+		plugin.Reason, policy.Reason, manager.Reason, scan.Reason, export.Reason = why, why, why, why, why
 		if sc.Writes != nil && sc.Writes.Enabled {
 			write.Reason = why
 		}
-		return []toolGroup{reports, plugin, scan, export, write}
+		return []toolGroup{reports, plugin, policy, manager, scan, export, write}
 	}
 	plugin.Available, plugin.Reason = true, "the scanner is connected"
+	policy.Available, policy.Reason = true, "the scanner is connected"
+	if sc.Caps.IsManager() {
+		manager.Available, manager.Reason = true, "the scanner is Nessus Manager (listing agents and agent groups needs an administrator on Nessus 10.12 and later)"
+	} else {
+		manager.Reason = "only offered on Nessus Manager, which has linked scanners and agents"
+	}
 	if !sc.Caps.ScanAPI {
 		scan.Reason = "this scanner's license doesn't include the scan API (common on Nessus Professional and Expert), " +
 			"so scan tools aren't offered. Export scans as .nessus files from the web UI and use the report tools"
 		export.Reason = scan.Reason
-		return []toolGroup{reports, plugin, scan, export, write}
+		return []toolGroup{reports, plugin, policy, manager, scan, export, write}
 	}
 	scan.Available, scan.Reason = true, "the license includes the scan API"
 	switch {
@@ -181,7 +190,7 @@ func (sc *Scanner) groups() []toolGroup {
 	if write.Available {
 		write.Reason = "enabled; targets are limited to the allowlist and every action is confirmed and written to " + sc.Writes.Audit.Path()
 	}
-	return []toolGroup{reports, plugin, scan, export, write}
+	return []toolGroup{reports, plugin, policy, manager, scan, export, write}
 }
 
 // writeReason says why the write tools aren't offered, or "" when they are.

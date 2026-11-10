@@ -1,0 +1,5 @@
+{"agents": [
+  {"id": 101, "uuid": "a1", "name": "web-01", "platform": "LINUX", "distro": "es9-x86-64", "ip": "192.0.2.11", "core_version": "11.0.1", "status": "on", "last_connect": 4102444800, "last_scanned": 4102444800, "linked_on": 1735689600, "groups": [{"name": "Web servers", "id": 1}]},
+  {"id": 102, "uuid": "a2", "name": "db-01", "platform": "LINUX", "distro": "es9-x86-64", "ip": "192.0.2.12", "core_version": "10.8.4", "status": "off", "last_connect": 1577836800, "last_scanned": 1577836800, "linked_on": 1577836800, "groups": [{"name": "Databases", "id": 2}]},
+  {"id": 103, "uuid": "a3", "name": "laptop-07", "platform": "WINDOWS", "distro": "win-x86-64", "ip": "192.0.2.47", "core_version": "11.0.1", "status": "init", "last_connect": null, "last_scanned": null, "linked_on": 1762300800, "groups": null}
+], "pagination": {"total": 3, "limit": 1000, "offset": 0}}

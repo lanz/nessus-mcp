@@ -1,0 +1,7 @@
+{"scanners": [
+  {"id": 1, "uuid": "00000000-0000-0000-0000-000000000001", "name": "Local Scanner", "type": "local", "status": "on", "platform": "LINUX", "engine_version": "10.11.1", "ui_version": "10.11.1", "loaded_plugin_set": "202611090000", "linked": 1, "last_connect": null, "scan_count": 4, "num_hosts": null, "loadavg": null, "needs_restart": false,
+   "key": "FAKE-SCANNER-KEY", "token": "FAKE-TOKEN", "challenge": "FAKE-CHALLENGE", "registration_code": "FAKE-REG-CODE",
+   "license": {"activation_code": "FAKE-ACTIVATION", "update_password": "FAKE-PASSWORD", "type": "manager"}},
+  {"id": 5, "uuid": "00000000-0000-0000-0000-000000000005", "name": "Branch scanner", "type": "managed", "status": "off", "platform": "WINDOWS", "engine_version": "10.10.0", "linked": 1, "last_connect": 1762300800, "scan_count": 0, "num_hosts": 0, "loadavg": "0.10", "needs_restart": true,
+   "key": "FAKE-SCANNER-KEY-2", "token": "FAKE-TOKEN-2"}
+]}

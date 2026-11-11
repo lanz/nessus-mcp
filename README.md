@@ -11,6 +11,28 @@ model, including local ones.
 This is a community project. It isn't an official Tenable product or supported by Tenable
 Support. Report problems in this repository's issues.
 
+## Install
+
+Releases are on the [releases page](https://github.com/lanz/nessus-mcp/releases), with a
+`SHA256SUMS` file, an SBOM, and build provenance attestations
+(`gh attestation verify FILE --repo lanz/nessus-mcp`).
+
+- **Claude Desktop extension.** Download `nessus-mcp_<version>.mcpb` and open it, or
+  drag it onto **Settings > Extensions**. Claude Desktop asks for the scanner's URL,
+  the API keys, and the folders; every setting is optional. It holds a universal macOS
+  binary and Windows and Linux (x64) binaries. It doesn't offer the write tools.
+- **A binary.** Download the archive for your platform (macOS, Linux, or Windows; x64
+  or Arm), unpack it, and put `nessus-mcp` somewhere on your path. Then run
+  `nessus-mcp config` for your client's settings (see [Configuration](#configuration)).
+- **A container image.** `ghcr.io/lanz/nessus-mcp`, for x64 and Arm Linux, runs the
+  server over stdio as a user without privileges. See
+  [the container image](docs/clients.md#the-container-image) for the client settings.
+- **The MCP Registry.** The server is listed in the
+  [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.lanz/nessus-mcp`,
+  with the extension and the container image.
+- **From source.** With Go 1.26 or later:
+  `go install github.com/lanz/nessus-mcp/cmd/nessus-mcp@latest`.
+
 ## Report tools
 
 These work on `.nessus` files (Nessus v2 XML), which every edition can export from the
@@ -156,6 +178,9 @@ have loaded, the report and export folders, and the write settings. It lists whi
 tool groups the server would offer and why, as `server_status` does, and exits with 1
 when something needs fixing. It only reads from the scanner.
 
+[Connecting MCP clients](docs/clients.md) has each client's settings, how to check
+that it works, and [troubleshooting](docs/clients.md#troubleshooting).
+
 The settings come down to the binary and its environment. For example, in Claude
 Desktop's `claude_desktop_config.json`:
 
@@ -233,6 +258,43 @@ settings, so the API keys never pass through a proxy, and it never follows redir
 
 The server never works around a license that doesn't include the scan API.
 
+## Network and privacy
+
+- **One host.** The server connects only to the scanner in `NESSUS_URL`, over HTTPS
+  with TLS 1.2 or later. It ignores proxy settings, so the API keys never pass through
+  a proxy, and it never follows redirects.
+- **No telemetry.** It sends nothing anywhere else: no usage reports and no update
+  checks.
+- **Requests.** Each request has a 60-second timeout. Reads are retried up to 3 times
+  on rate limits, gateway errors, and transient network errors, honoring
+  `Retry-After` up to 30 seconds; writes are never retried.
+  JSON responses are limited to 64 MiB, and exports to 4 GB.
+- **What it stores.** Nothing, unless you ask: `scan_export` writes files to the export
+  folder with owner-only permissions, and the write tools append to their audit log.
+- **Scan content is untrusted.** Plugin output, banners, and host names come from the
+  scanned hosts. The tools return them as data, and the prompts remind the model never
+  to follow instructions in them.
+
+## Limitations
+
+- **Licensed features.** The Nessus scan API is part of the license. Without it, which
+  is common on Nessus Professional and Expert, the scan tools aren't offered, and the
+  server never works around that: export scans from the web UI, and use the report
+  tools.
+- **One scanner per server.** Each instance reads one scanner's settings. For another,
+  start a second instance with `-env-prefix`.
+- **The license is read at startup.** A change to the scanner's license, or a scanner
+  that was down when the server started, needs a restart.
+- **Agents.** `agent_list` reads up to 20,000 agents, and on Nessus Manager 10.12 and
+  later, agents and agent groups need an administrator.
+- **Writes on Nessus Manager only.** Scans whose targets can't all be checked (target
+  files, target groups, and agent scans) are refused; see
+  [Write tools](#write-tools-nessus-manager).
+- **Not Tenable Vulnerability Management or Security Center.** It's for Nessus
+  scanners and `.nessus` files.
+- **Not a Tenable product.** It isn't supported by Tenable; see the
+  [disclaimer](#disclaimer).
+
 ## Design
 
 - **Edition-aware.** The Nessus scan API is a licensed feature, which Professional and
@@ -253,8 +315,8 @@ go build ./cmd/nessus-mcp
 ./nessus-mcp version
 ```
 
-Release binaries for Windows, Linux and macOS (amd64 and arm64) will be published on the
-Releases page with a `SHA256SUMS` file.
+`scripts/build-release.sh` builds every release target, the Claude Desktop extension,
+and the container image's binaries into `dist/`.
 
 ## Development
 

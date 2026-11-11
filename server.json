@@ -1,0 +1,58 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lanz/nessus-mcp",
+  "title": "Nessus MCP",
+  "description": "A Tenable Nessus scanner's scans and plugins, and .nessus report analysis, for any MCP client",
+  "repository": {
+    "url": "https://github.com/lanz/nessus-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/lanz/nessus-mcp",
+  "version": "0.0.0-dev",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/lanz/nessus-mcp/releases/download/RELEASE_TAG/MCPB_FILE",
+      "fileSha256": "MCPB_SHA256",
+      "transport": {
+        "type": "stdio"
+      }
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/lanz/nessus-mcp:0.0.0-dev",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "NESSUS_URL",
+          "description": "The scanner, such as https://nessus.example.com:8834; leave unset for the report tools only",
+          "isRequired": false
+        },
+        {
+          "name": "NESSUS_ACCESS_KEY",
+          "description": "The API user's access key",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "NESSUS_SECRET_KEY",
+          "description": "The API user's secret key",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "NESSUS_CA_BUNDLE",
+          "description": "A PEM file of CA certificates to trust for the scanner, mounted into the container",
+          "isRequired": false
+        },
+        {
+          "name": "NESSUS_MCP_REPORT_DIRS",
+          "description": "The folders, mounted into the container, the report tools may read .nessus files from",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

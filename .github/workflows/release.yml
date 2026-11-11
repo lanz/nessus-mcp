@@ -5,13 +5,22 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: write       # create the release
+  id-token: write       # sign the build provenance attestation, and sign in to the MCP Registry
+  attestations: write   # store it
+  packages: write       # push the container image
+
+env:
+  # The MCP Registry's publisher, pinned and checked against its signature.
+  MCP_PUBLISHER_VERSION: v1.8.4
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           # Release binaries embed the standard library, so build with the newest patch
@@ -20,7 +29,83 @@ jobs:
       - run: go test ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - run: scripts/build-release.sh "$GITHUB_REF_NAME"
+      - name: SBOM
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/nessus-mcp.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attest build provenance
+        # Attestations need a public repo on a personal account.
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.mcpb
+      - name: Version
+        id: version
+        # A tag with a hyphen, such as v1.0.0-rc.1, is a prerelease: it gets a GitHub
+        # prerelease and a container image under its own version, but not the latest
+        # tag or an MCP Registry entry.
+        run: |
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --verify-tag --generate-notes
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          dist/*.tar.gz dist/*.zip dist/*.mcpb dist/SHA256SUMS dist/nessus-mcp.spdx.json
+          --verify-tag --generate-notes
+          ${{ steps.version.outputs.prerelease == 'true' && '--prerelease' || '' }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the container image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # The version without its v (1.2.3), as server.json names the image.
+          tags: |
+            ghcr.io/lanz/nessus-mcp:${{ steps.version.outputs.version }}
+            ${{ steps.version.outputs.prerelease == 'false' && 'ghcr.io/lanz/nessus-mcp:latest' || '' }}
+      - name: Install cosign
+        if: steps.version.outputs.prerelease == 'false'
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        if: steps.version.outputs.prerelease == 'false'
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      - name: Publish to the MCP Registry
+        if: steps.version.outputs.prerelease == 'false'
+        # The registry checks that the container image is public and labeled with the
+        # server's name. A new GitHub package is private, and exists only once an image
+        # is pushed: release a prerelease first (such as v1.0.0-rc.1), make the package
+        # public (Packages > nessus-mcp > Package settings), then release.
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish dist/server.json

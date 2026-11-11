@@ -140,8 +140,24 @@ scanner aren't offered at all.
 
 ## Configuration
 
-Point your MCP client at the binary. For example, in Claude Desktop's
-`claude_desktop_config.json`:
+`nessus-mcp config` prints the settings for Claude Code, Claude Desktop, VS Code,
+Cursor, Devin Desktop, Gemini CLI, and Codex, ready to paste, with the binary's path
+and the scanner's URL (from `NESSUS_URL`) filled in. It only prints, and never edits a
+client's files. The API keys are placeholders: replace `YOUR_ACCESS_KEY` and
+`YOUR_SECRET_KEY` with your own. `-client NAME` prints one client's settings.
+
+```bash
+nessus-mcp config -client claude-code
+```
+
+Then `nessus-mcp doctor` checks the same settings the server will use: the scanner's
+URL, its certificate, the API keys, the edition, version, and mode, whether plugins
+have loaded, the report and export folders, and the write settings. It lists which
+tool groups the server would offer and why, as `server_status` does, and exits with 1
+when something needs fixing. It only reads from the scanner.
+
+The settings come down to the binary and its environment. For example, in Claude
+Desktop's `claude_desktop_config.json`:
 
 ```json
 {
@@ -180,7 +196,23 @@ server's environment:
 | `NESSUS_MCP_EXPORT_DIR` | Where `scan_export` writes files (owner-only permissions). Defaults to the first `NESSUS_MCP_REPORT_DIRS` entry, and must be inside one of them when they're set |
 
 To read a second scanner's variables, start another instance with `-env-prefix`, for
-example `-env-prefix NESSUS_LAB` to read `NESSUS_LAB_URL` and so on.
+example `-env-prefix NESSUS_LAB` to read `NESSUS_LAB_URL` and so on. `config` and
+`doctor` take `-env-prefix` too.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `nessus-mcp` or `nessus-mcp serve` | Runs the MCP server over stdio, as MCP clients start it |
+| `nessus-mcp config` | Prints the settings for your MCP client |
+| `nessus-mcp doctor` | Checks the scanner settings, connection, keys, and folders |
+| `nessus-mcp version` | Prints the version (`-version` works too) |
+| `nessus-mcp help [COMMAND]` | Shows the help, or a command's flags |
+
+Started by hand in a terminal, the server shows what it's connected to and which
+commands to run instead, on stderr; stdout carries only the protocol. Exit status is 0
+on success, 1 when `doctor` finds a problem or something goes wrong, and 2 for a
+mistake in the command line. Set `NO_COLOR` to turn off color.
 
 **TLS.** Certificates are verified. Nessus usually presents a certificate signed by its own
 CA, which you can download from `https://<scanner>:8834/getcert`. Pass that file as
@@ -214,11 +246,11 @@ The server never works around a license that doesn't include the scan API.
 
 ## Building
 
-Go 1.25 or later:
+Go 1.26 or later:
 
 ```bash
 go build ./cmd/nessus-mcp
-./nessus-mcp -version
+./nessus-mcp version
 ```
 
 Release binaries for Windows, Linux and macOS (amd64 and arm64) will be published on the

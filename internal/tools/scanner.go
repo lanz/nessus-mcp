@@ -137,6 +137,13 @@ func (sc *Scanner) statusTool(ctx context.Context, _ *mcp.CallToolRequest, _ sta
 }
 
 // groups explains which tool groups were registered at startup, and why.
+// ToolGroup is a group of tools, whether it's offered, and why.
+type ToolGroup = toolGroup
+
+// ToolGroups explains which tool groups the server offers with these settings, and
+// why, as server_status does; the doctor command shows them.
+func (sc *Scanner) ToolGroups() []ToolGroup { return sc.groups() }
+
 func (sc *Scanner) groups() []toolGroup {
 	reports := toolGroup{Name: "report", Tools: reportToolNames, Available: true, Reason: "always available: they read .nessus files and need no scanner"}
 	plugin := toolGroup{Name: "plugin", Tools: pluginToolNames}

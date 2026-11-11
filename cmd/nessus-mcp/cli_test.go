@@ -142,6 +142,9 @@ func TestTomlAndShellQuoting(t *testing.T) {
 	if got := shellQuote("C:/Program Files/x"); got != `"C:/Program Files/x"` {
 		t.Errorf("shellQuote = %s", got)
 	}
+	if got := shellQuote("/reports/$(id)"); got != `'/reports/$(id)'` {
+		t.Errorf("shellQuote = %s", got)
+	}
 	if got := shellQuote("plain"); got != "plain" {
 		t.Errorf("shellQuote = %s", got)
 	}

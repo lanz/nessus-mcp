@@ -218,6 +218,25 @@ func auditOutcomes(t *testing.T, path string) []string {
 
 const lab = "192.0.2.0/28, lab01.example.com"
 
+// confirmCall makes a write call as a client without prompts does: a dry run, then the
+// same call with confirm and the dry run's token. It returns the error, if any.
+func confirmCall(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any, out *writeOut) string {
+	t.Helper()
+	dry := map[string]any{}
+	for k, v := range args {
+		dry[k] = v
+	}
+	var plan writeOut
+	if msg := call(t, cs, tool, dry, &plan); msg != "" {
+		return msg
+	}
+	if !plan.DryRun || plan.ConfirmToken == "" {
+		t.Fatalf("%s %v: no dry run: %+v", tool, args, plan)
+	}
+	dry["confirm"], dry["confirm_token"] = true, plan.ConfirmToken
+	return call(t, cs, tool, dry, out)
+}
+
 func TestWriteToolsNeedManagerAndConfig(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -271,17 +290,42 @@ func TestDryRunThenConfirm(t *testing.T) {
 	if !out.DryRun || out.Done || !strings.Contains(out.Plan, "Basic Network Scan") || len(env.ws.postsTo("/scans")) != 0 {
 		t.Fatalf("dry run = %+v, posts %d", out, len(env.ws.postsTo("/scans")))
 	}
+	token := out.ConfirmToken
+	if token == "" {
+		t.Fatal("the dry run issued no confirm_token")
+	}
+	// confirm alone, as on a first call, is only another dry run.
 	args["confirm"] = true
+	call(t, env.cs, "scan_create", args, &out)
+	if out.Done || !out.DryRun || !strings.Contains(out.Message, "confirm_token") || len(env.ws.postsTo("/scans")) != 0 {
+		t.Fatalf("confirm without a token = %+v", out)
+	}
+	// A token for this plan doesn't approve another one.
+	other := map[string]any{"name": "Lab sweep 2", "template": "basic", "targets": "192.0.2.6", "confirm": true, "confirm_token": token}
+	call(t, env.cs, "scan_create", other, &out)
+	if out.Done || len(env.ws.postsTo("/scans")) != 0 {
+		t.Fatalf("a token for another plan = %+v", out)
+	}
+	// It was used up by that attempt, so get a new one and confirm with it.
+	delete(args, "confirm")
+	call(t, env.cs, "scan_create", args, &out)
+	args["confirm"], args["confirm_token"] = true, out.ConfirmToken
 	call(t, env.cs, "scan_create", args, &out)
 	posts := env.ws.postsTo("/scans")
 	if !out.Done || out.ScanID != 42 || len(posts) != 1 {
 		t.Fatalf("confirmed = %+v, posts %d", out, len(posts))
 	}
+	// And it works only once.
+	call(t, env.cs, "scan_create", args, &out)
+	if out.Done || len(env.ws.postsTo("/scans")) != 1 {
+		t.Fatalf("a reused token = %+v", out)
+	}
 	settings, _ := posts[0].Body["settings"].(map[string]any)
 	if posts[0].Body["uuid"] != "uuid-basic" || settings["text_targets"] != "192.0.2.5, lab01.example.com" || settings["enabled"] != false {
 		t.Errorf("create body = %+v", posts[0].Body)
 	}
-	if got := strings.Join(auditOutcomes(t, env.audit), " "); got != "scan_create:dry-run scan_create:done" {
+	want := "scan_create:dry-run scan_create:dry-run scan_create:dry-run scan_create:dry-run scan_create:attempt scan_create:done scan_create:dry-run"
+	if got := strings.Join(auditOutcomes(t, env.audit), " "); got != want {
 		t.Errorf("audit = %s", got)
 	}
 }
@@ -335,6 +379,9 @@ func TestAllowlistRefusals(t *testing.T) {
 		{"scan_launch", map[string]any{"scan_id": 13, "confirm": true}, "uploaded target file"},
 		{"scan_launch", map[string]any{"scan_id": 18, "confirm": true}, "agent scan"},
 		{"scan_resume", map[string]any{"scan_id": 17, "confirm": true}, "uploaded target file"},
+		{"scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{""}, "confirm": true}, "empty entry"},
+		{"scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{"192.0.2.9", " "}}, "empty entry"},
+		{"scan_create", map[string]any{"name": "x", "template": "basic", "targets": " , ", "confirm": true}, "no targets"},
 	}
 	for _, c := range cases {
 		if msg := call(t, env.cs, c.tool, c.args, nil); !strings.Contains(msg, c.want) {
@@ -351,7 +398,7 @@ func TestAllowlistRefusals(t *testing.T) {
 func TestAltTargetsInsideAllowlist(t *testing.T) {
 	env := writeSession(t, "manager", enabledWrites(t, lab), nil)
 	var out writeOut
-	call(t, env.cs, "scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{"192.0.2.9"}, "confirm": true}, &out)
+	confirmCall(t, env.cs, "scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{"192.0.2.9"}}, &out)
 	posts := env.ws.postsTo("/scans/16/launch")
 	if !out.Done || len(posts) != 1 {
 		t.Fatalf("launch = %+v", out)
@@ -376,7 +423,7 @@ func TestScanStateChecks(t *testing.T) {
 	}
 	var out writeOut
 	for tool, scan := range map[string]int{"scan_pause": 14, "scan_resume": 15, "scan_stop": 14} {
-		call(t, env.cs, tool, map[string]any{"scan_id": scan, "confirm": true}, &out)
+		confirmCall(t, env.cs, tool, map[string]any{"scan_id": scan}, &out)
 		action := strings.TrimPrefix(tool, "scan_")
 		if !out.Done || len(env.ws.postsTo("/scans/"+itoa(scan)+"/"+action)) != 1 {
 			t.Errorf("%s = %+v", tool, out)
@@ -417,6 +464,8 @@ func TestTemplates(t *testing.T) {
 func TestAuditFailureBlocksTheAction(t *testing.T) {
 	w := enabledWrites(t, lab)
 	env := writeSession(t, "manager", w, nil)
+	var plan writeOut
+	call(t, env.cs, "scan_launch", map[string]any{"scan_id": 12}, &plan)
 	// Replace the log file with a directory, so appending fails.
 	if err := os.Remove(env.audit); err != nil {
 		t.Fatal(err)
@@ -424,14 +473,17 @@ func TestAuditFailureBlocksTheAction(t *testing.T) {
 	if err := os.Mkdir(env.audit, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	msg := call(t, env.cs, "scan_launch", map[string]any{"scan_id": 12, "confirm": true}, nil)
-	_ = msg // the launch itself may have been sent; what matters is the error below
-	msg = call(t, env.cs, "scan_pause", map[string]any{"scan_id": 14}, nil)
+	msg := call(t, env.cs, "scan_pause", map[string]any{"scan_id": 14}, nil)
 	if !strings.Contains(msg, "audit log") {
 		t.Errorf("dry run without an audit log: %q", msg)
 	}
 	if len(env.ws.postsTo("/scans/14/pause")) != 0 {
 		t.Error("a pause was sent although it couldn't be audited")
+	}
+	// An approved launch isn't sent when its attempt can't be logged.
+	msg = call(t, env.cs, "scan_launch", map[string]any{"scan_id": 12, "confirm": true, "confirm_token": plan.ConfirmToken}, nil)
+	if !strings.Contains(msg, "nothing was changed") || len(env.ws.postsTo("/scans/12/launch")) != 0 {
+		t.Errorf("approved launch without an audit log: %q, posts %d", msg, len(env.ws.postsTo("/scans/12/launch")))
 	}
 }
 
@@ -450,7 +502,7 @@ func TestLaunchNeverRunScanUsesEditorTargets(t *testing.T) {
 	if !out.DryRun || !strings.Contains(out.Plan, "192.0.2.9") {
 		t.Fatalf("dry run = %+v", out)
 	}
-	call(t, env.cs, "scan_launch", map[string]any{"scan_id": 19, "confirm": true}, &out)
+	confirmCall(t, env.cs, "scan_launch", map[string]any{"scan_id": 19}, &out)
 	if !out.Done || len(env.ws.postsTo("/scans/19/launch")) != 1 {
 		t.Errorf("launch = %+v", out)
 	}

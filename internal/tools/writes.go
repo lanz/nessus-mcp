@@ -29,9 +29,10 @@ type Writes struct {
 }
 
 type writeTools struct {
-	c     *nessus.Client
-	allow *safety.Allowlist
-	audit *safety.AuditLog
+	c         *nessus.Client
+	allow     *safety.Allowlist
+	audit     *safety.AuditLog
+	approvals *approvals
 }
 
 func registerWriteTools(s *mcp.Server, sc *Scanner) {
@@ -39,7 +40,7 @@ func registerWriteTools(s *mcp.Server, sc *Scanner) {
 		sc.Writes.Err != nil || sc.Writes.Allow.Empty() || sc.Writes.Audit == nil {
 		return
 	}
-	wt := &writeTools{c: sc.Client, allow: sc.Writes.Allow, audit: sc.Writes.Audit}
+	wt := &writeTools{c: sc.Client, allow: sc.Writes.Allow, audit: sc.Writes.Audit, approvals: newApprovals()}
 	f, tr := false, true
 	write := func(title string, destructive bool) *mcp.ToolAnnotations {
 		d := f
@@ -49,7 +50,8 @@ func registerWriteTools(s *mcp.Server, sc *Scanner) {
 		return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: false, DestructiveHint: &d, IdempotentHint: false, OpenWorldHint: &tr}
 	}
 	confirmNote := " The user confirms each call; without a confirmation prompt in the client, the first call returns a " +
-		"dry run, and the call only proceeds when repeated with confirm: true after the user agrees."
+		"dry run with a confirm_token, and the call only proceeds when repeated with the same arguments, confirm: true, " +
+		"and that token, after the user agrees to the plan."
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "scan_create",
 		Description: "Create a scan on Nessus Manager from a network scan template (see scan_templates), against targets that " +
@@ -89,6 +91,11 @@ type writeOut struct {
 	RunUUID  string `json:"run_uuid,omitempty"`
 	Message  string `json:"message"`
 	AuditLog string `json:"audit_log,omitempty"`
+	// ConfirmToken comes with a dry run: the confirming call passes it back, once,
+	// within 10 minutes, for this same plan.
+	ConfirmToken string `json:"confirm_token,omitempty"`
+	// Warning says the action happened but its audit record couldn't be written.
+	Warning string `json:"warning,omitempty"`
 }
 
 // confirmInput is the ID of the confirmation question in a tool call's input requests.
@@ -97,25 +104,32 @@ const confirmInput = "confirm"
 // confirmation is the outcome of asking the user to approve a plan.
 type confirmation struct {
 	proceed bool
-	why     string              // "declined" or "dry-run" when not proceeding
+	why     string              // "declined", "changed", or "dry-run" when not proceeding
+	stale   bool                // a dry run because confirm came without a valid token
 	ask     *mcp.CallToolResult // non-nil: return this to ask the user first
 }
 
 // confirmed asks the user to approve plan. A client that can show prompts gets a
 // confirmation question (as an MCP input request, which works on every protocol version:
-// the SDK sends older clients an elicitation and re-runs the tool with the answer).
-// Without prompts, confirm: true is required, so the first call is always a dry run. The
-// handler re-runs from scratch on the answer, so targets are checked again.
-func confirmed(req *mcp.CallToolRequest, plan string, confirm bool) confirmation {
+// the SDK sends older clients an elicitation and re-runs the tool with the answer). The
+// question carries the plan's digest as its request state, so an answer counts only for
+// the plan it was asked about: the handler re-runs from scratch, and if the scan or its
+// targets changed in between, nothing is done. Without prompts, the first call
+// is a dry run that issues a single-use confirm_token for the plan, and the action
+// happens only when the call is repeated with confirm: true and that token.
+func (wt *writeTools) confirmed(req *mcp.CallToolRequest, digest, plan string, confirm bool, token string) confirmation {
 	if req != nil && req.Params != nil {
-		if resp, ok := req.Params.InputResponses[confirmInput]; ok {
+		if resp, answered := req.Params.InputResponses[confirmInput]; answered {
+			if !sameDigest(req.Params.RequestState, digest) {
+				return confirmation{why: "changed"}
+			}
 			if r, ok := resp.(*mcp.ElicitResult); ok && r.Action == "accept" && r.Content["confirm"] == true {
 				return confirmation{proceed: true}
 			}
 			return confirmation{why: "declined"}
 		}
 		if canPrompt(req) {
-			return confirmation{ask: &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{
+			return confirmation{ask: &mcp.CallToolResult{RequestState: digest, InputRequests: mcp.InputRequestMap{
 				confirmInput: &mcp.ElicitParams{
 					Mode:    "form",
 					Message: plan + "\n\nProceed?",
@@ -130,10 +144,10 @@ func confirmed(req *mcp.CallToolRequest, plan string, confirm bool) confirmation
 			}}}
 		}
 	}
-	if confirm {
+	if confirm && token != "" && wt.approvals.redeem(token, digest) {
 		return confirmation{proceed: true}
 	}
-	return confirmation{why: "dry-run"}
+	return confirmation{why: "dry-run", stale: confirm}
 }
 
 func canPrompt(req *mcp.CallToolRequest) bool {
@@ -153,9 +167,11 @@ func (wt *writeTools) record(tool string, scanID int, targets, outcome, detail s
 }
 
 // gate checks targets and asks for confirmation. It returns proceed=true when the action
-// should go ahead; otherwise res and out are what the tool returns.
-func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, targets, plan string, confirm bool) (proceed bool, res *mcp.CallToolResult, out writeOut, err error) {
-	if targets != "" {
+// should go ahead, once its attempt is in the audit log; otherwise res and out are what
+// the tool returns. hasTargets says the action sends scan traffic, so its targets are
+// always checked: an empty list is refused rather than taken as nothing to check.
+func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, hasTargets bool, targets, plan string, confirm bool, token string) (proceed bool, res *mcp.CallToolResult, out writeOut, err error) {
+	if hasTargets {
 		if err := wt.allow.Check(targets); err != nil {
 			if rerr := wt.record(tool, scanID, targets, "refused", err.Error()); rerr != nil {
 				return false, nil, writeOut{}, rerr
@@ -163,9 +179,14 @@ func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, ta
 			return false, nil, writeOut{}, err
 		}
 	}
-	c := confirmed(req, plan, confirm)
+	digest := wt.approvals.digest(tool, scanID, targets, plan)
+	c := wt.confirmed(req, digest, plan, confirm, token)
 	switch {
 	case c.proceed:
+		// Recorded before the action, so nothing happens that isn't logged.
+		if err := wt.record(tool, scanID, targets, "attempt", ""); err != nil {
+			return false, nil, writeOut{}, err
+		}
 		return true, nil, writeOut{}, nil
 	case c.ask != nil:
 		return false, c.ask, writeOut{}, nil
@@ -174,36 +195,50 @@ func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, ta
 		return false, nil, writeOut{}, err
 	}
 	out = writeOut{Plan: plan, ScanID: scanID, AuditLog: wt.audit.Path()}
-	if c.why == "declined" {
+	switch c.why {
+	case "declined":
 		out.Message = "The user declined. Nothing was changed."
-	} else {
-		out.DryRun = true
-		out.Message = "Nothing was changed. Show the plan to the user; if they agree, call again with the same arguments and confirm: true."
+		return false, nil, out, nil
+	case "changed":
+		out.Message = "The scan changed while the user was being asked, so nothing was changed. Call again for the new plan."
+		return false, nil, out, nil
+	}
+	out.DryRun = true
+	out.ConfirmToken = wt.approvals.issue(digest)
+	out.Message = "Nothing was changed. Show the plan to the user; if they agree, call again with the same arguments, " +
+		"confirm: true, and this confirm_token, which works once, for this plan, for 10 minutes."
+	if c.stale {
+		out.Message = "confirm needs a valid confirm_token from this plan's dry run (tokens work once, for 10 minutes, and " +
+			"only for the same plan). " + out.Message
 	}
 	return false, nil, out, nil
 }
 
-// done records a completed or failed action.
-func (wt *writeTools) done(tool string, scanID int, targets string, err error) error {
+// done records a completed or failed action. Its attempt is already in the log, so when
+// this record can't be written, a completed action says so in a warning rather than
+// failing: failing would invite a retry of something that already happened.
+func (wt *writeTools) done(tool string, scanID int, targets string, err error) (warning string, _ error) {
 	outcome, detail := "done", ""
 	if err != nil {
 		outcome, detail = "failed", err.Error()
 	}
-	if rerr := wt.record(tool, scanID, targets, outcome, detail); rerr != nil && err == nil {
-		return rerr
+	rerr := wt.audit.Record(safety.Entry{Scanner: wt.c.Host(), Tool: tool, ScanID: scanID, Targets: targets, Outcome: outcome, Detail: detail})
+	if rerr != nil && err == nil {
+		warning = "It was done, but the audit log couldn't record that (the attempt is recorded): " + rerr.Error()
 	}
-	return err
+	return warning, err
 }
 
 // ---- scan_create
 
 type createIn struct {
-	Name        string `json:"name" jsonschema:"the new scan's name"`
-	Template    string `json:"template" jsonschema:"a network scan template's name, title or UUID from scan_templates, e.g. basic"`
-	Targets     string `json:"targets" jsonschema:"comma-separated IPs, CIDR blocks, ranges or host names; all must be in the allowlist"`
-	Description string `json:"description,omitempty" jsonschema:"the scan's description"`
-	FolderID    int    `json:"folder_id,omitempty" jsonschema:"folder to create it in; default My Scans"`
-	Confirm     bool   `json:"confirm,omitempty" jsonschema:"set only after the user approves the plan from a dry run"`
+	Name         string `json:"name" jsonschema:"the new scan's name"`
+	Template     string `json:"template" jsonschema:"a network scan template's name, title or UUID from scan_templates, e.g. basic"`
+	Targets      string `json:"targets" jsonschema:"comma-separated IPs, CIDR blocks, ranges or host names; all must be in the allowlist"`
+	Description  string `json:"description,omitempty" jsonschema:"the scan's description"`
+	FolderID     int    `json:"folder_id,omitempty" jsonschema:"folder to create it in; default My Scans"`
+	Confirm      bool   `json:"confirm,omitempty" jsonschema:"set only after the user approves the plan from a dry run"`
+	ConfirmToken string `json:"confirm_token,omitempty" jsonschema:"the confirm_token from this plan's dry run; required with confirm"`
 }
 
 func (wt *writeTools) create(ctx context.Context, req *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, writeOut, error) {
@@ -223,14 +258,15 @@ func (wt *writeTools) create(ctx context.Context, req *mcp.CallToolRequest, in c
 		return nil, writeOut{}, err
 	}
 	plan := fmt.Sprintf("Create a %q scan named %q against %s. It's created disabled and isn't launched.", tpl.Title, in.Name, in.Targets)
-	if ok, res, out, err := wt.gate(req, "scan_create", 0, in.Targets, plan, in.Confirm); !ok {
+	if ok, res, out, err := wt.gate(req, "scan_create", 0, true, in.Targets, plan, in.Confirm, in.ConfirmToken); !ok {
 		return res, out, err
 	}
 	id, err := wt.c.CreateScan(ctx, nessus.NewScan{TemplateUUID: tpl.UUID, Name: in.Name, Targets: in.Targets, Description: in.Description, FolderID: in.FolderID})
-	if err := wt.done("scan_create", id, in.Targets, err); err != nil {
+	warning, err := wt.done("scan_create", id, in.Targets, err)
+	if err != nil {
 		return nil, writeOut{}, scannerError(err, "the new scan")
 	}
-	return nil, writeOut{Done: true, Plan: plan, ScanID: id, AuditLog: wt.audit.Path(),
+	return nil, writeOut{Done: true, Plan: plan, ScanID: id, AuditLog: wt.audit.Path(), Warning: warning,
 		Message: fmt.Sprintf("Created scan %d. It isn't scheduled; launch it with scan_launch.", id)}, nil
 }
 
@@ -250,9 +286,10 @@ func findTemplate(templates []nessus.Template, want string) (nessus.Template, er
 // ---- scan_launch
 
 type launchIn struct {
-	ScanID     int      `json:"scan_id" jsonschema:"the scan to launch"`
-	AltTargets []string `json:"alt_targets,omitempty" jsonschema:"scan these targets this time instead of the scan's own; all must be in the allowlist"`
-	Confirm    bool     `json:"confirm,omitempty" jsonschema:"set only after the user approves the plan from a dry run"`
+	ScanID       int      `json:"scan_id" jsonschema:"the scan to launch"`
+	AltTargets   []string `json:"alt_targets,omitempty" jsonschema:"scan these targets this time instead of the scan's own; all must be in the allowlist"`
+	Confirm      bool     `json:"confirm,omitempty" jsonschema:"set only after the user approves the plan from a dry run"`
+	ConfirmToken string   `json:"confirm_token,omitempty" jsonschema:"the confirm_token from this plan's dry run; required with confirm"`
 }
 
 func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in launchIn) (*mcp.CallToolResult, writeOut, error) {
@@ -265,6 +302,11 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 	}
 	var targets string
 	if len(in.AltTargets) > 0 {
+		for i, t := range in.AltTargets {
+			if in.AltTargets[i] = strings.TrimSpace(t); in.AltTargets[i] == "" {
+				return nil, writeOut{}, errors.New("alt_targets can't have an empty entry")
+			}
+		}
 		targets = strings.Join(in.AltTargets, ", ")
 	} else {
 		var err error
@@ -277,14 +319,15 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 		return nil, writeOut{}, fmt.Errorf("scan %d is %s; it can't be launched again until it finishes", in.ScanID, d.Info.Status)
 	}
 	plan := fmt.Sprintf("Launch scan %d (%q) now against %s. This sends scan traffic to those targets.", in.ScanID, d.Info.Name, targets)
-	if ok, res, out, err := wt.gate(req, "scan_launch", in.ScanID, targets, plan, in.Confirm); !ok {
+	if ok, res, out, err := wt.gate(req, "scan_launch", in.ScanID, true, targets, plan, in.Confirm, in.ConfirmToken); !ok {
 		return res, out, err
 	}
 	run, err := wt.c.LaunchScan(ctx, in.ScanID, in.AltTargets)
-	if err := wt.done("scan_launch", in.ScanID, targets, err); err != nil {
+	warning, err := wt.done("scan_launch", in.ScanID, targets, err)
+	if err != nil {
 		return nil, writeOut{}, scannerError(err, fmt.Sprintf("scan %d", in.ScanID))
 	}
-	return nil, writeOut{Done: true, Plan: plan, ScanID: in.ScanID, RunUUID: run, AuditLog: wt.audit.Path(),
+	return nil, writeOut{Done: true, Plan: plan, ScanID: in.ScanID, RunUUID: run, AuditLog: wt.audit.Path(), Warning: warning,
 		Message: "Launched. Follow its progress with scan_details."}, nil
 }
 
@@ -313,8 +356,9 @@ func (wt *writeTools) configuredTargets(ctx context.Context, tool string, scanID
 // ---- scan_pause, scan_resume, scan_stop
 
 type controlIn struct {
-	ScanID  int  `json:"scan_id" jsonschema:"the scan"`
-	Confirm bool `json:"confirm,omitempty" jsonschema:"set only after the user approves the plan from a dry run"`
+	ScanID       int    `json:"scan_id" jsonschema:"the scan"`
+	Confirm      bool   `json:"confirm,omitempty" jsonschema:"set only after the user approves the plan from a dry run"`
+	ConfirmToken string `json:"confirm_token,omitempty" jsonschema:"the confirm_token from this plan's dry run; required with confirm"`
 }
 
 func (wt *writeTools) control(action string) mcp.ToolHandlerFor[controlIn, writeOut] {
@@ -350,14 +394,15 @@ func (wt *writeTools) control(action string) mcp.ToolHandlerFor[controlIn, write
 				return nil, writeOut{}, err
 			}
 		}
-		if ok, res, out, err := wt.gate(req, tool, in.ScanID, targets, plan, in.Confirm); !ok {
+		if ok, res, out, err := wt.gate(req, tool, in.ScanID, action == "resume", targets, plan, in.Confirm, in.ConfirmToken); !ok {
 			return res, out, err
 		}
 		err = wt.c.ControlScan(ctx, in.ScanID, action)
-		if err := wt.done(tool, in.ScanID, targets, err); err != nil {
+		warning, err := wt.done(tool, in.ScanID, targets, err)
+		if err != nil {
 			return nil, writeOut{}, scannerError(err, fmt.Sprintf("scan %d", in.ScanID))
 		}
-		return nil, writeOut{Done: true, Plan: plan, ScanID: in.ScanID, AuditLog: wt.audit.Path(),
+		return nil, writeOut{Done: true, Plan: plan, ScanID: in.ScanID, AuditLog: wt.audit.Path(), Warning: warning,
 			Message: fmt.Sprintf("Scan %d %s.", in.ScanID, pastTense(action))}, nil
 	}
 }

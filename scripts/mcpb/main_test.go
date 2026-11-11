@@ -45,7 +45,13 @@ func TestManifest(t *testing.T) {
 	env := m["server"].(map[string]any)["mcp_config"].(map[string]any)["env"].(map[string]string)
 	ref := regexp.MustCompile(`^\$\{user_config\.([a-z_]+)\}$`)
 	used := map[string]bool{}
+	if env["NESSUS_MCP_ENABLE_WRITES"] != "false" {
+		t.Errorf("NESSUS_MCP_ENABLE_WRITES = %q, want false", env["NESSUS_MCP_ENABLE_WRITES"])
+	}
 	for k, v := range env {
+		if k == "NESSUS_MCP_ENABLE_WRITES" {
+			continue
+		}
 		if strings.Contains(k, "WRITES") || strings.Contains(k, "ALLOWED") {
 			t.Errorf("the extension sets %s", k)
 		}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -102,6 +103,9 @@ func registerScanTools(s *mcp.Server, sc *Scanner) {
 type scanTools struct {
 	c         *nessus.Client
 	exportDir string
+	// exporting allows one export at a time, so a model can't fill the disk with
+	// exports running at once.
+	exporting sync.Mutex
 }
 
 // scannerError turns API errors into messages that say what to do.
@@ -425,6 +429,7 @@ type scanOutputOut struct {
 	Synopsis   string          `json:"synopsis,omitempty"`
 	Solution   string          `json:"solution,omitempty"`
 	Outputs    []scanOutputRow `json:"outputs"`
+	Omitted    int             `json:"omitted,omitempty"` // blocks left out to keep the reply under 1 MiB
 }
 
 func (st *scanTools) pluginOutput(ctx context.Context, _ *mcp.CallToolRequest, in scanOutputIn) (*mcp.CallToolResult, scanOutputOut, error) {
@@ -450,17 +455,22 @@ func (st *scanTools) pluginOutput(ctx context.Context, _ *mcp.CallToolRequest, i
 	if desc.Attributes.Solution != nil {
 		out.Solution = *desc.Attributes.Solution
 	}
+	budget := newOutputBudget()
 	for _, o := range p.Outputs {
+		text, ok := budget.take(o.Output, limit)
+		if !ok {
+			continue
+		}
 		ports := make([]string, 0, len(o.Ports))
 		for port := range o.Ports {
 			ports = append(ports, port)
 		}
 		slices.Sort(ports)
-		text := truncate(o.Output, limit)
 		out.Outputs = append(out.Outputs, scanOutputRow{
 			Ports: ports, Severity: severityName(o.Severity), Bytes: len(o.Output), Truncated: len(text) < len(o.Output), Text: text,
 		})
 	}
+	out.Omitted = budget.omitted
 	return nil, out, nil
 }
 
@@ -516,6 +526,10 @@ func (st *scanTools) export(ctx context.Context, req *mcp.CallToolRequest, in ex
 		return nil, exportOut{}, err
 	}
 	format := strings.ToLower(cmp.Or(in.Format, "nessus"))
+	if !st.exporting.TryLock() {
+		return nil, exportOut{}, errors.New("another export is running; wait for it to finish")
+	}
+	defer st.exporting.Unlock()
 	path, n, err := st.c.ExportScan(ctx, in.ScanID, nessus.ExportOptions{Format: format, HistoryID: max(in.HistoryID, 0), Dir: st.exportDir})
 	if errors.Is(err, nessus.ErrExportFailed) {
 		return nil, exportOut{}, fmt.Errorf("the scanner couldn't prepare the export of scan %d. Try again, or export it from the web UI", in.ScanID)

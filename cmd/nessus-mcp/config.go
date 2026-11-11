@@ -198,7 +198,9 @@ func shellQuote(s string) string {
 	if s != "" && !strings.ContainsAny(s, " \t'\"$`\\!&|;<>()*?[]#~%") {
 		return s
 	}
-	if !strings.Contains(s, `"`) {
+	// Double quotes, which PowerShell and cmd read too, unless the word has something a
+	// POSIX shell would expand inside them.
+	if !strings.ContainsAny(s, "\"$`") {
 		return `"` + s + `"`
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

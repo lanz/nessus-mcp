@@ -94,6 +94,9 @@ func (a *Allowlist) allows(target string) bool {
 		return false
 	}
 	if ok {
+		if embedsIPv4(sp) {
+			return false
+		}
 		for _, s := range a.spans {
 			if s.lo.BitLen() == sp.lo.BitLen() && s.lo.Compare(sp.lo) <= 0 && sp.hi.Compare(s.hi) <= 0 {
 				return true
@@ -158,6 +161,28 @@ func addrSpan(s string) (span, bool, error) {
 		return span{}, false, errors.New("invalid IP address")
 	}
 	return span{}, false, nil
+}
+
+// embedded4 are the IPv6 blocks that carry an IPv4 address: mapped (::ffff:a.b.c.d) and
+// the old compatible form (::a.b.c.d). Nessus may scan the IPv4 address inside, so a
+// target in them would get past an allowlist that only has IPv6 entries.
+var embedded4 = []netip.Prefix{netip.MustParsePrefix("::ffff:0:0/96"), netip.MustParsePrefix("::/96")}
+
+// embedsIPv4 reports whether a target's span reaches into embedded4, other than :: and
+// ::1 on their own. Such targets are refused: write them as IPv4.
+func embedsIPv4(sp span) bool {
+	if !sp.lo.Is6() {
+		return false
+	}
+	if sp.lo == sp.hi && (sp.lo == netip.IPv6Unspecified() || sp.lo == netip.IPv6Loopback()) {
+		return false
+	}
+	for _, p := range embedded4 {
+		if sp.lo.Compare(lastAddr(p)) <= 0 && p.Addr().Compare(sp.hi) <= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func looksNumeric(s string) bool {

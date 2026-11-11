@@ -11,6 +11,7 @@
 package report
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -89,7 +90,8 @@ type Plugin struct {
 	PatchPublished   string
 }
 
-type reportItem struct {
+// itemFields are a ReportItem's attributes and details, without its plugin output.
+type itemFields struct {
 	Port         int      `xml:"port,attr"`
 	Service      string   `xml:"svc_name,attr"`
 	Protocol     string   `xml:"protocol,attr"`
@@ -112,7 +114,44 @@ type reportItem struct {
 	CISAKEV      string   `xml:"cisa-known-exploited"`
 	Published    string   `xml:"plugin_publication_date"`
 	PatchPub     string   `xml:"patch_publication_date"`
-	Output       *string  `xml:"plugin_output"`
+}
+
+// reportItem is a ReportItem with its plugin output, for PluginOutput.
+type reportItem struct {
+	itemFields
+	Output *string `xml:"plugin_output"`
+}
+
+// itemSummary is a ReportItem for Parse, which only notes whether there's plugin output:
+// the output can be very large, and is read back on demand.
+type itemSummary struct {
+	itemFields
+	HasOutput outputFlag `xml:"plugin_output"`
+}
+
+// outputFlag records whether an element has any text other than white space, without
+// keeping the text.
+type outputFlag bool
+
+func (o *outputFlag) UnmarshalXML(d *xml.Decoder, _ xml.StartElement) error {
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch t := tok.(type) {
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) > 0 {
+				*o = true
+			}
+		case xml.StartElement:
+			if err := d.Skip(); err != nil {
+				return err
+			}
+		case xml.EndElement:
+			return nil
+		}
+	}
 }
 
 type hostProperties struct {
@@ -161,7 +200,7 @@ func Parse(r io.Reader) (*Report, error) {
 				applyHostProperties(&rep.Hosts[host], hp)
 			}
 		case "ReportItem":
-			var it reportItem
+			var it itemSummary
 			if err = d.DecodeElement(&it, &se); err == nil && host >= 0 {
 				rep.add(host, &it)
 			}
@@ -172,7 +211,7 @@ func Parse(r io.Reader) (*Report, error) {
 	}
 }
 
-func (rep *Report) add(host int, it *reportItem) {
+func (rep *Report) add(host int, it *itemSummary) {
 	sev := min(max(it.Severity, Info), Critical)
 	rep.Findings = append(rep.Findings, Finding{
 		Host:      host,
@@ -181,7 +220,7 @@ func (rep *Report) add(host int, it *reportItem) {
 		Protocol:  it.Protocol,
 		Service:   it.Service,
 		Severity:  sev,
-		HasOutput: it.Output != nil && strings.TrimSpace(*it.Output) != "",
+		HasOutput: bool(it.HasOutput),
 	})
 	rep.Hosts[host].Counts[sev]++
 	if _, seen := rep.Plugins[it.PluginID]; seen {

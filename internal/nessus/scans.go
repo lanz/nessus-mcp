@@ -293,8 +293,7 @@ func (c *Client) ExportScan(ctx context.Context, scanID int, opts ExportOptions)
 	if opts.HistoryID > 0 {
 		name += fmt.Sprintf("-run-%d", opts.HistoryID)
 	}
-	name += "-" + time.Now().UTC().Format("20060102T150405Z") + "." + format
-	final := filepath.Join(opts.Dir, name)
+	name += "-" + time.Now().UTC().Format("20060102T150405Z")
 	tmp, err := os.CreateTemp(opts.Dir, ".export-*.part")
 	if err != nil {
 		return "", 0, fmt.Errorf("can't write to the export directory: %w", err)
@@ -308,8 +307,35 @@ func (c *Client) ExportScan(ctx context.Context, scanID int, opts ExportOptions)
 	if err != nil {
 		return "", 0, err
 	}
+	final, err := reserve(opts.Dir, name, "."+format)
+	if err != nil {
+		return "", 0, err
+	}
+	// The rename replaces only the empty file reserve made.
 	if err := os.Rename(tmp.Name(), final); err != nil {
+		_ = os.Remove(final)
 		return "", 0, fmt.Errorf("can't save the export: %w", err)
 	}
 	return final, n, nil
+}
+
+// reserve creates an empty file named name+ext in dir, or name-2+ext and so on when
+// that's taken, so an export never replaces another file.
+func reserve(dir, name, ext string) (string, error) {
+	for i := 1; i <= 100; i++ {
+		p := filepath.Join(dir, name+ext)
+		if i > 1 {
+			p = filepath.Join(dir, fmt.Sprintf("%s-%d%s", name, i, ext))
+		}
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("can't save the export: %w", err)
+		}
+		_ = f.Close()
+		return p, nil
+	}
+	return "", fmt.Errorf("can't save the export: too many files named %s", name)
 }

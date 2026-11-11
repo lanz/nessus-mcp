@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Template is a scan template from GET /editor/scan/templates.
@@ -140,17 +141,30 @@ func (c *Client) Targets(ctx context.Context, scanID int) (*ScanTargets, error) 
 				if s, ok := in.Default.(string); ok {
 					t.Text = s
 				}
-			case "file_targets", "asset_lists", "target_groups", "tag_targets":
-				if !empty(in.Default) && t.Unverifiable == "" {
-					t.Unverifiable = "it uses " + map[string]string{
-						"file_targets": "an uploaded target file", "asset_lists": "asset lists",
-						"target_groups": "target groups", "tag_targets": "tag targets",
-					}[in.ID]
+			default:
+				// Any other source of targets, including ones Nessus adds later, can't be
+				// checked, so it's refused rather than ignored.
+				if !targetInput(in.ID) || empty(in.Default) || t.Unverifiable != "" {
+					continue
 				}
+				what, known := map[string]string{
+					"file_targets": "an uploaded target file", "asset_lists": "asset lists",
+					"target_groups": "target groups", "tag_targets": "tag targets",
+				}[in.ID]
+				if !known {
+					what = "targets from " + in.ID
+				}
+				t.Unverifiable = "it uses " + what
 			}
 		}
 	}
 	return t, nil
+}
+
+// targetInput reports whether a scan editor input names targets.
+func targetInput(id string) bool {
+	id = strings.ToLower(id)
+	return strings.Contains(id, "target") || strings.Contains(id, "asset")
 }
 
 func empty(v any) bool {

@@ -55,10 +55,16 @@ All of them are read-only and are marked that way for MCP clients.
   policy section, which can contain credentials, is skipped entirely.
 - **Which files.** Only files ending in `.nessus` are read, after resolving symlinks. Set
   `NESSUS_MCP_REPORT_DIRS` to limit reading to specific directories (separated like
-  `PATH`). Without it, any `.nessus` file you name can be read.
-- **Untrusted text.** Plugin output, banners and host names come from the scanned hosts.
-  The tools label them as data, and an MCP client should never follow instructions found
-  in them.
+  `PATH`). Without it, any `.nessus` file you name can be read. Paths are checked
+  against those directories before anything is opened, and on Windows, network and
+  device paths (`\\host\share\...`) are refused unless a report directory is on that
+  share, so a path can't make Windows connect to another computer.
+- **Untrusted text.** Plugin output, banners, host names, operating systems, and scan
+  names come from the scanned hosts or other Nessus users. The plugin output tools label
+  their output as untrusted, the server's instructions tell the model to treat all of it
+  as data, and an MCP client should never follow instructions found in it.
+- **Size.** Parsing a report keeps no plugin output in memory; it's read from the file
+  when asked for. One call returns at most 1 MiB of plugin output.
 
 ## Scanner tools
 
@@ -145,17 +151,27 @@ Every call passes three checks:
    - A scan's configured targets are read from the scan editor, because a scan that
      has never run doesn't report them anywhere else.
    - A scan whose targets can't all be checked is refused: uploaded target files, target
-     groups and agent scans. Launch those from the web UI, or pass `alt_targets`.
-   - Resuming a scan re-checks its targets.
+     groups, tag targets, agent scans, and any other source of targets the server doesn't
+   recognize. Launch those from the web UI, or pass `alt_targets`.
+   - An empty target, such as an empty `alt_targets` entry, is refused.
+   - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`) are refused; write them as IPv4.
+   - Resuming a scan re-checks its configured targets (not the `alt_targets` of the run
+     being resumed, which the scanner doesn't report).
    - Host names are matched by name. The server doesn't resolve them, so the allowlist
      should include every name you expect a scan to use.
 2. **Confirmation.** Clients that can show prompts get a confirmation question on every
-   call. Without prompts, the first call returns a dry run with the plan, and the action
-   happens only when the call is repeated with `confirm: true`.
-   - That relies on the client asking you before it runs a tool, which most do for tools
-     that aren't read-only.
-3. **Audit log.** Every attempt is appended to the audit log as a JSON line: done,
-   declined, refused, dry run or failed. If the log can't be written, nothing is changed.
+   call, and the answer counts only for the plan it was asked about: if the scan changes
+   meanwhile, nothing is done. Without prompts, the first call returns a dry run with the
+   plan and a `confirm_token`, and the action happens only when the call is repeated with
+   `confirm: true` and that token, which works once, for the same plan, for 10 minutes.
+   - The model handles the token, so without prompts the real safeguard is the client
+     asking you before it runs a tool, which most do for tools that aren't read-only.
+   - The plan shows the targets as they are when you confirm. Another Nessus user could
+     still edit the scan in the moment between the check and the launch.
+3. **Audit log.** Every call is appended to the audit log as a JSON line: refused,
+   dry run, declined, changed, attempt (written before the action), done, or failed. If
+   the attempt can't be written, nothing is changed. If the action succeeds but its
+   record can't be written afterwards, the tool says so in a warning.
 
 Deleting scans, users and API keys, changing settings, and restarting or updating the
 scanner aren't offered at all.
@@ -270,7 +286,9 @@ The server never works around a license that doesn't include the scan API.
   `Retry-After` up to 30 seconds; writes are never retried.
   JSON responses are limited to 64 MiB, and exports to 4 GB.
 - **What it stores.** Nothing, unless you ask: `scan_export` writes files to the export
-  folder with owner-only permissions, and the write tools append to their audit log.
+  folder (owner-only permissions on macOS and Linux; on Windows, the folder's own
+  permissions apply), one export at a time and never over another file, and the write
+  tools append to their audit log.
 - **Scan content is untrusted.** Plugin output, banners, and host names come from the
   scanned hosts. The tools return them as data, and the prompts remind the model never
   to follow instructions in them.

@@ -131,6 +131,9 @@ func manifest(version string) (map[string]any, error) {
 					"NESSUS_INSECURE":        "${user_config.insecure}",
 					"NESSUS_MCP_REPORT_DIRS": "${user_config.report_dir}",
 					"NESSUS_MCP_EXPORT_DIR":  "${user_config.export_dir}",
+					// Off whatever the user's own environment says: the extension doesn't
+					// offer the write tools.
+					"NESSUS_MCP_ENABLE_WRITES": "false",
 				},
 				"platform_overrides": map[string]any{
 					"win32": command("win32"),

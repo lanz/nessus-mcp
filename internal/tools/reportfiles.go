@@ -23,6 +23,7 @@ const cacheSize = 4
 // reportFiles resolves report paths under the configured policy and caches parsed reports.
 type reportFiles struct {
 	dirs []string // resolved; empty means any .nessus file the user names
+	raw  []string // the same folders as configured, made absolute, for the check before any file access
 
 	mu    sync.Mutex
 	cache map[string]*cachedReport
@@ -45,9 +46,47 @@ func newReportFiles(dirs []string) (*reportFiles, error) {
 		if err != nil {
 			return nil, fmt.Errorf("report directory %q: %w", d, err)
 		}
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return nil, fmt.Errorf("report directory %q: %w", d, err)
+		}
 		rf.dirs = append(rf.dirs, real)
+		rf.raw = append(rf.raw, abs)
 	}
 	return rf, nil
+}
+
+// errOutside is the refusal for a path outside the report folders. It's the same
+// whether or not the path exists, so it says nothing about files outside them.
+func errOutside(p string) error {
+	return fmt.Errorf("%s is outside the report directories this server allows (NESSUS_MCP_REPORT_DIRS)", filepath.Base(p))
+}
+
+// precheck refuses a path from its text alone, before anything touches the file system:
+// a network or device path (on Windows, opening \\host\share sends the user's
+// credentials to that host), unless a report folder is on that share, and a path
+// outside the report folders. It returns the absolute path.
+func (rf *reportFiles) precheck(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", fmt.Errorf("can't use the path %s", filepath.Base(p))
+	}
+	inFolder := slices.ContainsFunc(rf.raw, func(d string) bool { return within(d, abs) }) ||
+		slices.ContainsFunc(rf.dirs, func(d string) bool { return within(d, abs) })
+	if remotePath(abs) && !inFolder {
+		return "", errors.New("network and device paths aren't read; copy the report to this computer, or set NESSUS_MCP_REPORT_DIRS to a folder on that share")
+	}
+	if len(rf.dirs) > 0 && !inFolder {
+		return "", errOutside(p)
+	}
+	return abs, nil
+}
+
+// remotePath reports whether an absolute path is a Windows network (\\host\share) or
+// device (\\?\, \\.\) path. Elsewhere, no path is.
+func remotePath(abs string) bool {
+	v := filepath.VolumeName(abs)
+	return strings.HasPrefix(v, `\\`) || strings.HasPrefix(v, "//")
 }
 
 func realPath(p string) (string, error) {
@@ -67,7 +106,11 @@ func (rf *reportFiles) resolve(p string) (string, os.FileInfo, error) {
 	if !isNessusName(p) {
 		return "", nil, errors.New("only .nessus report files can be read")
 	}
-	real, err := realPath(p)
+	abs, err := rf.precheck(p)
+	if err != nil {
+		return "", nil, err
+	}
+	real, err := realPath(abs)
 	if err != nil {
 		return "", nil, fmt.Errorf("can't open %s: file not found or not accessible", filepath.Base(p))
 	}
@@ -75,7 +118,10 @@ func (rf *reportFiles) resolve(p string) (string, os.FileInfo, error) {
 		return "", nil, errors.New("only .nessus report files can be read")
 	}
 	if !rf.allowed(real) {
-		return "", nil, fmt.Errorf("%s is outside the report directories this server allows (NESSUS_MCP_REPORT_DIRS)", filepath.Base(p))
+		return "", nil, errOutside(p)
+	}
+	if remotePath(real) && len(rf.dirs) == 0 { // a link to a share
+		return "", nil, errors.New("network and device paths aren't read; copy the report to this computer")
 	}
 	info, err := os.Stat(real)
 	if err != nil || !info.Mode().IsRegular() {
@@ -153,12 +199,16 @@ func (rf *reportFiles) touch(real string) {
 func (rf *reportFiles) list(dir string) ([]string, error) {
 	dirs := rf.dirs
 	if dir != "" {
-		real, err := realPath(dir)
+		abs, err := rf.precheck(dir)
+		if err != nil {
+			return nil, err
+		}
+		real, err := realPath(abs)
 		if err != nil {
 			return nil, fmt.Errorf("can't open directory %s", filepath.Base(dir))
 		}
 		if len(rf.dirs) > 0 && !slices.ContainsFunc(rf.dirs, func(d string) bool { return within(d, real) }) {
-			return nil, fmt.Errorf("%s is outside the report directories this server allows (NESSUS_MCP_REPORT_DIRS)", filepath.Base(dir))
+			return nil, errOutside(dir)
 		}
 		dirs = []string{real}
 	}

@@ -6,6 +6,7 @@ package report
 
 import (
 	"bytes"
+	"io"
 	"runtime"
 	"strings"
 	"testing"
@@ -22,26 +23,48 @@ func bigReport(n int) []byte {
 	return b.Bytes()
 }
 
-// Parse notes that there's plugin output without keeping it, so a large output costs
-// little more than reading it once.
-func TestParseDoesNotKeepPluginOutput(t *testing.T) {
-	const n = 32 << 20
-	data := bigReport(n)
+// allocated is how many bytes f allocates.
+func allocated(f func()) uint64 {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	rep, err := Parse(bytes.NewReader(data))
+	f()
 	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// Parse notes that there's plugin output without keeping it, so a large output costs
+// about what reading the file token by token does. Keeping it as a string too, as
+// Parse once did, costs about twice its size more.
+//
+// The baseline is measured the same way in the same run, so the comparison holds
+// under the race detector, which makes every allocation larger.
+func TestParseDoesNotKeepPluginOutput(t *testing.T) {
+	const n = 32 << 20
+	data := bigReport(n)
+	baseline := allocated(func() {
+		d := newDecoder(bytes.NewReader(data))
+		for {
+			if _, err := d.Token(); err == io.EOF {
+				return
+			} else if err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	var rep *Report
+	var err error
+	parsed := allocated(func() { rep, err = Parse(bytes.NewReader(data)) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rep.Findings) != 1 || !rep.Findings[0].HasOutput {
 		t.Fatalf("findings = %+v", rep.Findings)
 	}
-	// Decoding the text as one token is about 2n; keeping it as a string too was
-	// several times that.
-	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 3*n {
-		t.Errorf("Parse allocated %d MiB for %d MiB of plugin output", alloc>>20, n>>20)
+	if parsed > baseline+n/2 {
+		t.Errorf("Parse allocated %d MiB for %d MiB of plugin output; reading the tokens takes %d MiB",
+			parsed>>20, n>>20, baseline>>20)
 	}
 	// White space alone isn't output.
 	rep, err = Parse(strings.NewReader(strings.Replace(string(bigReport(0)), "<plugin_output>", "<plugin_output>\n  ", 1)))

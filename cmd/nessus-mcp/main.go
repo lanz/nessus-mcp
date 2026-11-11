@@ -6,7 +6,8 @@
 // .nessus report files.
 //
 // It speaks MCP over stdio, so stdout carries only protocol messages. Diagnostics go to
-// stderr.
+// stderr. Run "nessus-mcp help" for the commands: config prints an MCP client's
+// settings, and doctor checks the scanner settings and connection.
 //
 // Environment (the NESSUS prefix can be changed with -env-prefix):
 //
@@ -59,12 +60,75 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
 
+// run dispatches a command. With no command, or only flags, it runs the server, as MCP
+// clients start it.
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(server.Name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	cmd, rest := "serve", args
+	if len(args) > 0 {
+		switch a := args[0]; {
+		case a == "-h" || a == "-help" || a == "--help":
+			cmd, rest = "help", nil
+		case a != "" && a[0] != '-':
+			cmd, rest = a, args[1:]
+		}
+	}
+	switch cmd {
+	case "serve":
+		return serve(ctx, rest, getenv, stdout, stderr)
+	case "config":
+		return configCmd(rest, getenv, stdout, stderr)
+	case "doctor":
+		return doctor(ctx, rest, getenv, stdout, stderr)
+	case "version":
+		if len(rest) > 0 {
+			fmt.Fprintf(stderr, "%s version: unexpected argument %q\n", server.Name, rest[0])
+			return 2
+		}
+		fmt.Fprintln(stdout, server.Name, version.Get())
+		return 0
+	case "help":
+		return help(ctx, rest, getenv, stdout, stderr)
+	}
+	unknownCommand(stderr, cmd)
+	return 2
+}
+
+// help writes the full help to stdout, or a command's to stderr, as its -h does.
+func help(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		writeHelp(stdout)
+		return 0
+	}
+	switch args[0] {
+	case "serve", "config", "doctor":
+		return run([]string{args[0], "-h"}, getenv, stdout, stderr)
+	case "version":
+		fmt.Fprintf(stdout, "Usage\n  %s version\n\n  Print the version.\n", server.Name)
+		return 0
+	case "help":
+		writeHelp(stdout)
+		return 0
+	}
+	unknownCommand(stderr, args[0])
+	return 2
+}
+
+// serve runs the MCP server over stdio.
+func serve(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(server.Name+" serve", flag.ContinueOnError)
 	showVersion := fs.Bool("version", false, "print the version and exit")
-	prefix := fs.String("env-prefix", "NESSUS", "prefix of the scanner environment variables (<prefix>_URL, <prefix>_ACCESS_KEY, …)")
+	prefix := fs.String("env-prefix", "NESSUS", "the scanner variables' prefix: PREFIX_URL, PREFIX_ACCESS_KEY, and so on")
+	setUsage(fs, stderr, "serve [-env-prefix PREFIX]",
+		"run the MCP server over stdio, as MCP clients start it. It offers only the tools the scanner's license "+
+			"allows, and server_status says which, and why",
+		"with no command at all, "+server.Name+" does the same as serve")
 	if err := fs.Parse(args); err != nil {
+		return parseExit(err)
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "%s serve: unexpected argument %q\n", server.Name, fs.Arg(0))
 		return 2
 	}
 	if *showVersion {
@@ -72,14 +136,19 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return 0
 	}
 	if !prefixPattern.MatchString(*prefix) {
-		fmt.Fprintln(stderr, server.Name+": -env-prefix must be upper case letters, digits and underscores")
+		fmt.Fprintln(stderr, server.Name+": -env-prefix must be upper case letters, digits, and underscores")
 		return 2
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// Someone who started the server by hand gets the launch screen instead of the
+	// startup lines an MCP client logs.
+	byHand := stdinIsTerminal()
+	logs := stderr
+	if byHand {
+		logs = io.Discard
+	}
 	reportDirs := filepath.SplitList(getenv("NESSUS_MCP_REPORT_DIRS"))
-	scanner := connect(ctx, *prefix, getenv, stderr)
+	scanner := connect(ctx, *prefix, getenv, logs)
 	scanner.ExportDir, scanner.ExportErr = tools.ExportDir(getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
 	if scanner.ExportErr != nil {
 		fmt.Fprintln(stderr, server.Name+":", scanner.ExportErr)
@@ -88,7 +157,10 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if scanner.Writes.Err != nil {
 		fmt.Fprintln(stderr, server.Name+": writes disabled:", scanner.Writes.Err)
 	} else if scanner.Writes.Enabled {
-		fmt.Fprintf(stderr, "%s: write tools requested; audit log %s\n", server.Name, scanner.Writes.Audit.Path())
+		fmt.Fprintf(logs, "%s: write tools requested; audit log %s\n", server.Name, scanner.Writes.Audit.Path())
+	}
+	if byHand {
+		launchScreen(stderr, scanner, *prefix)
 	}
 	srv, err := server.New(server.Options{ReportDirs: reportDirs, Scanner: scanner})
 	if err != nil {

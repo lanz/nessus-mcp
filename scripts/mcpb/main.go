@@ -1,0 +1,197 @@
+// Copyright (C) 2026 Lance Duvall
+// Project: <https://github.com/lanz/nessus-mcp>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Command mcpb writes the manifest.json of a Claude Desktop extension (an MCP Bundle,
+// .mcpb), with the server's tools as the server itself lists them, and the settings
+// Claude Desktop asks for when the extension is installed. The bundle holds a binary
+// for each platform: server/darwin (universal, for Apple silicon and Intel),
+// server/win32 (amd64, which Windows on Arm runs too), and server/linux (amd64).
+//
+//	go run ./scripts/mcpb -version v1.2.3 -out dir/manifest.json
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/lanz/nessus-mcp/internal/nessus"
+	"github.com/lanz/nessus-mcp/internal/server"
+	"github.com/lanz/nessus-mcp/internal/tools"
+)
+
+func main() {
+	version := flag.String("version", "", "the release version, such as v1.2.3")
+	out := flag.String("out", "manifest.json", "where to write the manifest")
+	flag.Parse()
+	if *version == "" {
+		fmt.Fprintln(os.Stderr, "usage: mcpb -version v1.2.3 [-out manifest.json]")
+		os.Exit(2)
+	}
+	m, err := manifest(strings.TrimPrefix(*version, "v"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mcpb:", err)
+		os.Exit(1)
+	}
+	data, _ := json.MarshalIndent(m, "", "  ")
+	if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "mcpb:", err)
+		os.Exit(1)
+	}
+}
+
+type tool struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// Bin is the path in the bundle of a platform's binary.
+func Bin(platform string) string {
+	if platform == "win32" {
+		return "server/win32/" + server.Name + ".exe"
+	}
+	return "server/" + platform + "/" + server.Name
+}
+
+// userConfig is what Claude Desktop asks for when the extension is installed. Every
+// setting is optional: with no scanner, the report tools still work. The write tools
+// aren't offered here; they stay a deliberate step, in a client's own settings.
+func userConfig() map[string]any {
+	opt := func(typ, title, desc string, extra ...any) map[string]any {
+		m := map[string]any{"type": typ, "title": title, "description": desc, "required": false}
+		for i := 0; i+1 < len(extra); i += 2 {
+			m[extra[i].(string)] = extra[i+1]
+		}
+		if _, ok := m["default"]; !ok {
+			m["default"] = ""
+		}
+		return m
+	}
+	return map[string]any{
+		"scanner_url": opt("string", "Scanner URL",
+			"The Nessus scanner, such as https://nessus.example.com:8834. Leave empty to use only the .nessus report tools."),
+		"access_key": opt("string", "Access key",
+			"The API user's access key, from Settings > My Account > API Keys in Nessus.", "sensitive", true),
+		"secret_key": opt("string", "Secret key", "The API user's secret key.", "sensitive", true),
+		"ca_bundle": opt("file", "CA certificate",
+			"A PEM file of CA certificates to trust for the scanner. Nessus signs its certificate with its own CA, "+
+				"which https://<scanner>:8834/getcert downloads."),
+		"insecure": opt("boolean", "Skip certificate verification",
+			"Don't verify the scanner's certificate. Use it only in a lab.", "default", false),
+		"report_dir": opt("directory", "Report folder",
+			"The folder the report tools may read .nessus files from. Leave empty to allow any .nessus file."),
+		"export_dir": opt("directory", "Export folder",
+			"Where scan_export saves scans. Defaults to the report folder, and must be inside it when it's set."),
+	}
+}
+
+func manifest(version string) (map[string]any, error) {
+	toolList, err := serverTools()
+	if err != nil {
+		return nil, err
+	}
+	command := func(platform string) map[string]any {
+		return map[string]any{"command": "${__dirname}/" + Bin(platform)}
+	}
+	return map[string]any{
+		"manifest_version": "0.3",
+		"name":             server.Name,
+		"display_name":     "Nessus MCP",
+		"version":          version,
+		"description":      "Read a Tenable Nessus scanner's scans and plugins, and analyze .nessus reports.",
+		"long_description": "Connects to a Nessus scanner with an API key and offers the tools its license allows: scans, " +
+			"results, plugins, and policies, and, on Nessus Manager, linked scanners, agents, and agent groups. The report " +
+			"tools analyze .nessus files from any edition, with no scanner at all: summaries, findings, hosts, and " +
+			"comparisons between two scans. It only reads: the tools that change a scanner are off, and this extension " +
+			"doesn't offer them.",
+		"author":        map[string]string{"name": "Lance Duvall", "url": "https://github.com/lanz"},
+		"repository":    map[string]string{"type": "git", "url": server.ProjectURL},
+		"homepage":      server.ProjectURL,
+		"documentation": server.ProjectURL + "#readme",
+		"support":       server.ProjectURL + "/issues",
+		"license":       "GPL-3.0-or-later",
+		"keywords":      []string{"tenable", "nessus", "vulnerability", "scanner", "security", "nessus manager", "agents"},
+		"server": map[string]any{
+			"type":        "binary",
+			"entry_point": Bin("darwin"),
+			"mcp_config": map[string]any{
+				"command": "${__dirname}/" + Bin("darwin"),
+				"args":    []string{"serve"},
+				"env": map[string]string{
+					"NESSUS_URL":             "${user_config.scanner_url}",
+					"NESSUS_ACCESS_KEY":      "${user_config.access_key}",
+					"NESSUS_SECRET_KEY":      "${user_config.secret_key}",
+					"NESSUS_CA_BUNDLE":       "${user_config.ca_bundle}",
+					"NESSUS_INSECURE":        "${user_config.insecure}",
+					"NESSUS_MCP_REPORT_DIRS": "${user_config.report_dir}",
+					"NESSUS_MCP_EXPORT_DIR":  "${user_config.export_dir}",
+				},
+				"platform_overrides": map[string]any{
+					"win32": command("win32"),
+					"linux": command("linux"),
+				},
+			},
+		},
+		"user_config": userConfig(),
+		"tools":       toolList,
+		// Which tools a scanner gets depends on its edition and license.
+		"tools_generated": true,
+		// The prompts' text depends on their arguments, so the server makes it.
+		"prompts_generated": true,
+		"compatibility":     map[string]any{"platforms": []string{"darwin", "win32", "linux"}},
+	}, nil
+}
+
+// serverTools lists the tools the server offers on Nessus Manager with the scan API,
+// the most any scanner gets, without the write tools, which the extension doesn't
+// offer. Each has the first sentence of its description. Nothing is sent to a scanner:
+// tools are registered from the capabilities alone.
+func serverTools() ([]tool, error) {
+	c, err := nessus.New(nessus.Config{URL: "https://scanner.invalid:8834", AccessKey: "x", SecretKey: "x"})
+	if err != nil {
+		return nil, err
+	}
+	sc := &tools.Scanner{
+		Client:    c,
+		Caps:      &nessus.Capabilities{Edition: "manager", Product: "Nessus Manager", ScanAPI: true, Agents: true, Ready: true},
+		ExportDir: os.TempDir(),
+	}
+	srv, err := server.New(server.Options{Scanner: sc})
+	if err != nil {
+		return nil, err
+	}
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "mcpb", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cs.Close()
+	res, err := cs.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		return nil, err
+	}
+	var out []tool
+	for _, t := range res.Tools {
+		out = append(out, tool{Name: t.Name, Description: firstSentence(t.Description)})
+	}
+	return out, nil
+}
+
+func firstSentence(s string) string {
+	if i := strings.Index(s, ". "); i >= 0 {
+		return s[:i+1]
+	}
+	return s
+}

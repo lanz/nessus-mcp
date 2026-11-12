@@ -45,14 +45,14 @@ func doctor(ctx context.Context, args []string, getenv func(string) string, stdo
 	s := styleFor(stdout)
 	failed := false
 	ok := func(format string, a ...any) {
-		fmt.Fprintf(stdout, "%s "+format+"\n", append([]any{s.accent("✓")}, a...)...)
+		fmt.Fprintf(stdout, "%s "+format+"\n", append([]any{s.pass("✓")}, a...)...)
 	}
 	warn := func(format string, a ...any) {
 		fmt.Fprintf(stdout, "%s "+format+"\n", append([]any{s.bold("!")}, a...)...)
 	}
 	bad := func(format string, a ...any) {
 		failed = true
-		fmt.Fprintf(stdout, "%s "+format+"\n", append([]any{s.bold("✗")}, a...)...)
+		fmt.Fprintf(stdout, "%s "+format+"\n", append([]any{s.fail("✗")}, a...)...)
 	}
 
 	fmt.Fprintf(stdout, "%s %s (%s, %s/%s)\n\n", server.Name, version.Get(), runtime.Version(), runtime.GOOS, runtime.GOARCH)

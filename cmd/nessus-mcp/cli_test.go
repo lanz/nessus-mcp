@@ -236,6 +236,17 @@ func TestGroupRowsMerge(t *testing.T) {
 	}
 }
 
+// doctor's marks: green for a check that passed, bold red for one that failed.
+func TestCheckMarks(t *testing.T) {
+	s := style{color: true}
+	if s.pass("✓") != "\x1b[32m✓\x1b[0m" || s.fail("✗") != "\x1b[1;31m✗\x1b[0m" {
+		t.Errorf("pass %q, fail %q", s.pass("✓"), s.fail("✗"))
+	}
+	if (style{}).pass("✓") != "✓" || (style{}).fail("✗") != "✗" {
+		t.Error("marks colored without color")
+	}
+}
+
 func TestLaunchScreen(t *testing.T) {
 	for _, c := range []struct {
 		sc   *tools.Scanner

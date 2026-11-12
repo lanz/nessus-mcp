@@ -37,7 +37,8 @@ func TestCommands(t *testing.T) {
 		{args: []string{"help"}, out: "COMMANDS", emptyError: true},
 		{args: []string{"-h"}, out: "ENVIRONMENT"},
 		{args: []string{"--help"}, out: "EXIT STATUS"},
-		{args: []string{"help", "doctor"}, err: "doctor [-env-prefix PREFIX]"},
+		{args: []string{"help", "doctor"}, err: "doctor [-profile NAME | -env-prefix PREFIX]"},
+		{args: []string{"help", "setup"}, err: "-from-env PREFIX"},
 		{args: []string{"help", "config"}, err: "-client NAME"},
 		{args: []string{"help", "serve"}, err: "does the same as serve"},
 		{args: []string{"help", "version"}, out: "Print the version"},
@@ -240,11 +241,11 @@ func TestLaunchScreen(t *testing.T) {
 		sc   *tools.Scanner
 		want string
 	}{
-		{&tools.Scanner{}, "none configured (LAB_URL isn't set)"},
+		{&tools.Scanner{}, "none configured (LAB_URL isn't set; "},
 		{&tools.Scanner{ConfigErr: errors.New("bad settings")}, "not used: bad settings"},
 	} {
 		var b bytes.Buffer
-		launchScreen(&b, c.sc, "LAB")
+		launchScreen(&b, c.sc, source{getenv: noEnv, prefix: "LAB"})
 		out := b.String()
 		for _, w := range []string{"█", c.want, "nessus-mcp config", "nessus-mcp doctor", "Ctrl+C"} {
 			if !strings.Contains(out, w) {

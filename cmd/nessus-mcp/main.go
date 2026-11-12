@@ -6,8 +6,13 @@
 // .nessus report files.
 //
 // It speaks MCP over stdio, so stdout carries only protocol messages. Diagnostics go to
-// stderr. Run "nessus-mcp help" for the commands: config prints an MCP client's
-// settings, and doctor checks the scanner settings and connection.
+// stderr. Run "nessus-mcp help" for the commands: setup saves a scanner's settings as a
+// profile in the config file, config prints an MCP client's settings, and doctor checks
+// the scanner settings and connection.
+//
+// The scanner's settings come from one place: the profile named with -profile or
+// NESSUS_PROFILE; else the environment, when NESSUS_URL is set; else the config file's
+// default profile. NESSUS_MCP_CONFIG names the config file.
 //
 // Environment (the NESSUS prefix can be changed with -env-prefix):
 //
@@ -77,6 +82,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	switch cmd {
 	case "serve":
 		return serve(ctx, rest, getenv, stdout, stderr)
+	case "setup":
+		return setupCmd(ctx, rest, getenv, stdout, stderr)
 	case "config":
 		return configCmd(rest, getenv, stdout, stderr)
 	case "doctor":
@@ -102,7 +109,7 @@ func help(ctx context.Context, args []string, getenv func(string) string, stdout
 		return 0
 	}
 	switch args[0] {
-	case "serve", "config", "doctor":
+	case "serve", "setup", "config", "doctor":
 		return run([]string{args[0], "-h"}, getenv, stdout, stderr)
 	case "version":
 		fmt.Fprintf(stdout, "Usage\n  %s version\n\n  Print the version.\n", server.Name)
@@ -120,7 +127,8 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 	fs := flag.NewFlagSet(server.Name+" serve", flag.ContinueOnError)
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	prefix := fs.String("env-prefix", "NESSUS", "the scanner variables' prefix: PREFIX_URL, PREFIX_ACCESS_KEY, and so on")
-	setUsage(fs, stderr, "serve [-env-prefix PREFIX]",
+	profile := fs.String("profile", "", "use this profile from the config file, which `"+server.Name+" setup` writes")
+	setUsage(fs, stderr, "serve [-profile NAME | -env-prefix PREFIX]",
 		"run the MCP server over stdio, as MCP clients start it. It offers only the tools the scanner's license "+
 			"allows, and server_status says which, and why",
 		"with no command at all, "+server.Name+" does the same as serve")
@@ -148,7 +156,15 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 		logs = io.Discard
 	}
 	reportDirs := filepath.SplitList(getenv("NESSUS_MCP_REPORT_DIRS"))
-	scanner := connect(ctx, *prefix, getenv, logs)
+	src, err := resolveSource(*prefix, *profile, getenv)
+	if err != nil {
+		// The report tools still work; server_status says why the scanner's missing.
+		fmt.Fprintln(stderr, server.Name+":", err)
+	}
+	scanner := connect(ctx, src, logs)
+	if err != nil {
+		scanner.ConfigErr = err
+	}
 	scanner.ExportDir, scanner.ExportErr = tools.ExportDir(getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
 	if scanner.ExportErr != nil {
 		fmt.Fprintln(stderr, server.Name+":", scanner.ExportErr)
@@ -160,7 +176,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 		fmt.Fprintf(logs, "%s: write tools requested; audit log %s\n", server.Name, scanner.Writes.Audit.Path())
 	}
 	if byHand {
-		launchScreen(stderr, scanner, *prefix)
+		launchScreen(stderr, scanner, src)
 	}
 	srv, err := server.New(server.Options{ReportDirs: reportDirs, Scanner: scanner})
 	if err != nil {
@@ -174,21 +190,22 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 	return 0
 }
 
-// connect builds the scanner client from the environment and detects what its license
-// allows. Problems are reported by server_status rather than stopping the server, so the
-// report tools keep working and the user sees why the scanner tools are missing.
-func connect(ctx context.Context, prefix string, getenv func(string) string, stderr io.Writer) *tools.Scanner {
-	env := func(name string) string { return strings.TrimSpace(getenv(prefix + "_" + name)) }
+// connect builds the scanner client from its settings (the environment, or a profile)
+// and detects what its license allows. Problems are reported by server_status rather
+// than stopping the server, so the report tools keep working and the user sees why the
+// scanner tools are missing.
+func connect(ctx context.Context, src source, stderr io.Writer) *tools.Scanner {
+	env := func(name string) string { return strings.TrimSpace(src.getenv(src.prefix + "_" + name)) }
 	sc := &tools.Scanner{}
 	if env("URL") == "" {
-		fmt.Fprintf(stderr, "%s: %s_URL isn't set; only the report tools are available\n", server.Name, prefix)
+		fmt.Fprintf(stderr, "%s: %s isn't set; only the report tools are available\n", server.Name, src.name("URL"))
 		return sc
 	}
 	insecure := false
 	if v := env("INSECURE"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
-			sc.ConfigErr = fmt.Errorf("%s_INSECURE must be true or false", prefix)
+			sc.ConfigErr = fmt.Errorf("%s must be true or false", src.name("INSECURE"))
 			return sc
 		}
 		insecure = b
@@ -202,19 +219,23 @@ func connect(ctx context.Context, prefix string, getenv func(string) string, std
 		UserAgent: fmt.Sprintf("Integration/1.0 (Community; %s; Build/%s)", server.Name, version.Get()),
 	})
 	if err != nil {
-		sc.ConfigErr = fmt.Errorf("scanner configuration (%s_*): %w", prefix, err)
+		where := src.prefix + "_*"
+		if src.profile != "" {
+			where = "the " + src.profile + " profile"
+		}
+		sc.ConfigErr = fmt.Errorf("scanner configuration (%s): %w", where, err)
 		fmt.Fprintf(stderr, "%s: %v\n", server.Name, sc.ConfigErr)
 		return sc
 	}
 	if insecure {
-		fmt.Fprintf(stderr, "%s: warning: TLS certificate verification is off (%s_INSECURE)\n", server.Name, prefix)
+		fmt.Fprintf(stderr, "%s: warning: TLS certificate verification is off (%s)\n", server.Name, src.name("INSECURE"))
 	}
 	sc.Client = client
 	dctx, cancel := context.WithTimeout(ctx, tools.DetectTimeout)
 	defer cancel()
 	sc.Caps, sc.DetectErr = nessus.Detect(dctx, client)
 	if errors.Is(sc.DetectErr, nessus.ErrKeysRejected) {
-		sc.DetectErr = fmt.Errorf("%w. Check %s_ACCESS_KEY and %s_SECRET_KEY", sc.DetectErr, prefix, prefix)
+		sc.DetectErr = fmt.Errorf("%w. Check %s and %s", sc.DetectErr, src.name("ACCESS_KEY"), src.name("SECRET_KEY"))
 	}
 	if sc.DetectErr != nil {
 		fmt.Fprintf(stderr, "%s: scanner %s: %v\n", server.Name, client.Host(), sc.DetectErr)

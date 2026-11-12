@@ -27,7 +27,8 @@ import (
 func doctor(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(server.Name+" doctor", flag.ContinueOnError)
 	prefix := fs.String("env-prefix", "NESSUS", "check the scanner in PREFIX_URL, PREFIX_ACCESS_KEY, and so on")
-	setUsage(fs, stderr, "doctor [-env-prefix PREFIX]",
+	profile := fs.String("profile", "", "check this profile from the config file")
+	setUsage(fs, stderr, "doctor [-profile NAME | -env-prefix PREFIX]",
 		"check the scanner settings, the connection and certificate, the API keys, the license, and the report and "+
 			"export folders, and say what to fix. It only reads from the scanner, and exits with 1 when a check fails")
 	if err := fs.Parse(args); err != nil {
@@ -65,9 +66,20 @@ func doctor(ctx context.Context, args []string, getenv func(string) string, stdo
 		ok("program: %s", bin)
 	}
 
-	// The scanner.
-	sc := connect(ctx, *prefix, getenv, io.Discard)
-	checkScanner(sc, *prefix, getenv, ok, warn, bad)
+	// The scanner, and where its settings come from.
+	var sc *tools.Scanner
+	src, err := resolveSource(*prefix, *profile, getenv)
+	if err != nil {
+		bad("%v", err)
+		sc = &tools.Scanner{ConfigErr: err}
+	} else {
+		sc = connect(ctx, src, io.Discard)
+		if sc.Client != nil || sc.ConfigErr != nil {
+			ok("settings: %s", src.describe())
+		}
+		checkSettingsFile(src, warn)
+		checkScanner(sc, src, ok, warn, bad)
+	}
 
 	// The report and export folders.
 	reportDirs := filepath.SplitList(getenv("NESSUS_MCP_REPORT_DIRS"))
@@ -106,19 +118,21 @@ func doctor(ctx context.Context, args []string, getenv func(string) string, stdo
 }
 
 // checkScanner reports the scanner's settings, connection, keys, and license.
-func checkScanner(sc *tools.Scanner, prefix string, getenv func(string) string, ok, warn, bad func(string, ...any)) {
+func checkScanner(sc *tools.Scanner, src source, ok, warn, bad func(string, ...any)) {
+	get := func(name string) string { return strings.TrimSpace(src.getenv(src.prefix + "_" + name)) }
 	switch {
 	case sc.Client == nil && sc.ConfigErr == nil:
-		warn("no scanner: %s_URL isn't set, so only the report tools are offered", prefix)
+		warn("no scanner: %s isn't set, so only the report tools are offered", src.name("URL"))
+		warn("save a scanner's settings with `%s setup`, so every MCP client finds them%s", server.Name, setupHint())
 		return
 	case sc.ConfigErr != nil:
 		bad("%v", sc.ConfigErr)
 		return
 	}
 	ok("scanner: %s", sc.Client.Host())
-	if v, _ := strconv.ParseBool(strings.TrimSpace(getenv(prefix + "_INSECURE"))); v {
-		warn("TLS certificate verification is off (%s_INSECURE); set %s_CA_BUNDLE instead", prefix, prefix)
-	} else if ca := strings.TrimSpace(getenv(prefix + "_CA_BUNDLE")); ca != "" {
+	if v, _ := strconv.ParseBool(get("INSECURE")); v {
+		warn("TLS certificate verification is off (%s); set %s instead", src.name("INSECURE"), src.name("CA_BUNDLE"))
+	} else if ca := get("CA_BUNDLE"); ca != "" {
 		ok("trusting the CA certificates in %s", ca)
 	}
 	if sc.Caps == nil {
@@ -196,4 +210,29 @@ func orUnknown(s string) string {
 		return "set unknown"
 	}
 	return s
+}
+
+// setupHint explains, on Windows, why variables a Git Bash startup file sets aren't
+// seen elsewhere, which is the usual reason a scanner works in one terminal and not
+// in an MCP client.
+func setupHint() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	return ". Variables set in Git Bash's ~/.bashrc only reach programs started from Git Bash, not cmd, " +
+		"PowerShell, or MCP clients; in Git Bash, `" + server.Name + " setup -from-env NESSUS` saves them for every client"
+}
+
+// checkSettingsFile warns when the config file other users can read: it holds API keys.
+func checkSettingsFile(src source, warn func(string, ...any)) {
+	if src.path == "" || runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(src.path)
+	if err != nil {
+		return
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		warn("%s can be read by other users (%v), and it holds API keys: run chmod 600 on it", src.path, info.Mode().Perm())
+	}
 }

@@ -50,7 +50,7 @@ func TestConnectReportsConfigProblems(t *testing.T) {
 	}
 	for name, vars := range env {
 		var errOut bytes.Buffer
-		sc := connect(context.Background(), "X", func(k string) string { return vars[k] }, &errOut)
+		sc := connect(context.Background(), source{getenv: func(k string) string { return vars[k] }, prefix: "X"}, &errOut)
 		if sc.Client != nil {
 			t.Errorf("%s: got a client", name)
 		}

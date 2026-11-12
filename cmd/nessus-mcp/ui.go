@@ -32,7 +32,7 @@ var wordmark = []string{
 }
 
 // tagline says what the program is, under the wordmark.
-const tagline = "A Tenable Nessus scanner and .nessus reports, for any MCP client"
+const tagline = "Query your Tenable Nessus scanner and .nessus reports from any MCP client"
 
 // isTerminal reports whether f is a terminal, including Git Bash's and Cygwin's on
 // Windows. Tests replace it.

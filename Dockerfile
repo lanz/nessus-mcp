@@ -24,7 +24,7 @@ ARG TARGETARCH
 
 LABEL io.modelcontextprotocol.server.name="io.github.lanz/nessus-mcp" \
       org.opencontainers.image.title="Nessus MCP" \
-      org.opencontainers.image.description="A Tenable Nessus scanner and .nessus reports, for any MCP client" \
+      org.opencontainers.image.description="Query your Tenable Nessus scanner and .nessus reports from any MCP client" \
       org.opencontainers.image.source="https://github.com/lanz/nessus-mcp" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 

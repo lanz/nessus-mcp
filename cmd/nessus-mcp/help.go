@@ -18,12 +18,13 @@ const repoURL = "https://github.com/lanz/nessus-mcp"
 
 // commands are the command names, for the help and for suggesting one when a name is
 // mistyped.
-var commands = []string{"serve", "config", "doctor", "version", "help"}
+var commands = []string{"serve", "setup", "config", "doctor", "version", "help"}
 
 func helpSections() []helpSection {
 	return []helpSection{
 		{"Commands", []helpRow{
 			{"serve", "Run the MCP server over stdio (the default with no command)"},
+			{"setup", "Save a scanner's settings, for every MCP client to use"},
 			{"config", "Print the settings for your MCP client, ready to paste"},
 			{"doctor", "Check the scanner settings, connection, keys, and folders"},
 			{"version", "Print the version"},
@@ -62,6 +63,7 @@ func writeHelp(w io.Writer) {
 	}
 	fmt.Fprintf(w, "\n%s\n", s.heading("Flags"))
 	writeRows(w, s, []helpRow{
+		{"-profile NAME", "Use this scanner profile from the config file (see setup)"},
 		{"-env-prefix PREFIX", "The scanner variables' prefix (default NESSUS), for another scanner"},
 		{"-version", "Print the version"},
 	}, s.accent)
@@ -72,6 +74,8 @@ func writeHelp(w io.Writer) {
 		{"NESSUS_SECRET_KEY", "The API user's secret key"},
 		{"NESSUS_CA_BUNDLE", "A PEM file of CA certificates to trust for the scanner"},
 		{"NESSUS_INSECURE", "true: don't verify the scanner's certificate (labs only)"},
+		{"NESSUS_PROFILE", "The config file's profile to use, as -profile does"},
+		{"NESSUS_MCP_CONFIG", "The config file, instead of the default in your settings folder"},
 		{"NESSUS_MCP_REPORT_DIRS", "The folders the report tools may read .nessus files from"},
 		{"NESSUS_MCP_EXPORT_DIR", "Where scan_export writes files"},
 		{"NESSUS_MCP_ENABLE_WRITES", "true: offer the write tools on Nessus Manager"},
@@ -106,11 +110,11 @@ func isTerminalWriter(w io.Writer) bool {
 
 // launchScreen tells someone who started the server by hand what it is, what it's
 // connected to, and what to run instead, on stderr. stdout carries only the protocol.
-func launchScreen(w io.Writer, sc *tools.Scanner, prefix string) {
+func launchScreen(w io.Writer, sc *tools.Scanner, src source) {
 	s := styleFor(w)
 	header(w, s, true)
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "%s  %s\n", s.bold("Scanner"), scannerLine(sc, prefix))
+	fmt.Fprintf(w, "%s  %s\n", s.bold("Scanner"), scannerLine(sc, src))
 	fmt.Fprintln(w)
 	writeText(w, "This is an MCP server: your MCP client starts it, and talks to it over stdin and "+
 		"stdout. It's running now, waiting for one. Press Ctrl+C to stop.")
@@ -124,10 +128,10 @@ func launchScreen(w io.Writer, sc *tools.Scanner, prefix string) {
 }
 
 // scannerLine says what the server is connected to, in a few words.
-func scannerLine(sc *tools.Scanner, prefix string) string {
+func scannerLine(sc *tools.Scanner, src source) string {
 	switch {
 	case sc == nil || sc.Client == nil && sc.ConfigErr == nil:
-		return fmt.Sprintf("none configured (%s_URL isn't set): the report tools only", prefix)
+		return fmt.Sprintf("none configured (%s isn't set; `%s setup` saves one): the report tools only", src.name("URL"), server.Name)
 	case sc.ConfigErr != nil:
 		return "not used: " + sc.ConfigErr.Error()
 	case sc.Caps == nil:

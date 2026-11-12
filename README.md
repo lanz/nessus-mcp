@@ -178,15 +178,31 @@ scanner aren't offered at all.
 
 ## Configuration
 
-`nessus-mcp config` prints the settings for Claude Code, Claude Desktop, VS Code,
-Cursor, Devin Desktop, Gemini CLI, and Codex, ready to paste, with the binary's path
-and the scanner's URL (from `NESSUS_URL`) filled in. It only prints, and never edits a
-client's files. The API keys are placeholders: replace `YOUR_ACCESS_KEY` and
-`YOUR_SECRET_KEY` with your own. `-client NAME` prints one client's settings.
+The simplest way to connect a scanner is to save its settings once with
+`nessus-mcp setup`, then add the server to each MCP client:
 
 ```bash
-nessus-mcp config -client claude-code
+nessus-mcp setup                         # asks for the URL, the API keys, and the certificate
+nessus-mcp config -client claude-code    # prints the client's settings, with no keys in them
 ```
+
+`setup` checks that the settings connect before it saves them, in a config file only
+you can read (see [Profiles](#profiles)). Every MCP client then finds the scanner, from
+any terminal or app, without keys in its own settings. If you already set `NESSUS_URL`
+and the keys in your shell, `nessus-mcp setup -from-env NESSUS` saves those instead of
+asking.
+
+> **On Windows,** variables set in Git Bash's `~/.bashrc` reach only programs started
+> from Git Bash. cmd, PowerShell, Claude Desktop, and other apps don't see them, so the
+> scanner works in one place and not another. Run `nessus-mcp setup -from-env NESSUS`
+> in Git Bash once to save them for everything.
+
+`nessus-mcp config` prints the settings for Claude Code, Claude Desktop, VS Code,
+Cursor, Devin Desktop, Gemini CLI, and Codex, ready to paste, with the binary's path
+filled in. It only prints, and never edits a client's files. With a saved profile, the
+settings hold no scanner settings at all. Without one, they hold the scanner's URL
+(from `NESSUS_URL`) and placeholder keys: replace `YOUR_ACCESS_KEY` and
+`YOUR_SECRET_KEY` with your own. `-client NAME` prints one client's settings.
 
 Then `nessus-mcp doctor` checks the same settings the server will use: the scanner's
 URL, its certificate, the API keys, the edition, version, and mode, whether plugins
@@ -220,10 +236,35 @@ claude mcp add nessus --env NESSUS_MCP_REPORT_DIRS=/home/me/nessus-reports -- /p
 Other clients (Cursor, VS Code, Codex, Gemini CLI) take the same command and environment
 in their own MCP configuration.
 
+### Profiles
+
+`setup` saves a scanner's settings as a profile, named with `-profile NAME` (`default`
+when it isn't given), in `nessus-mcp/config.json` in your settings folder:
+`%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `~/.config` on
+Linux. `NESSUS_MCP_CONFIG` names another file. The file holds the API keys, so it's
+written readable only by you; `doctor` warns if that changes. Run `setup` again with
+the same profile to change it: Enter keeps each saved answer.
+
+```bash
+nessus-mcp setup -profile lab -from-env NESSUS_LAB   # a second scanner
+nessus-mcp serve -profile lab                        # what a client runs to use it
+nessus-mcp config -profile lab                       # settings that name it
+```
+
+The first profile saved is the default; `setup -default` makes another one the
+default. The server takes its scanner settings from one place, never mixing them:
+
+1. The profile named with `-profile`, or by `NESSUS_PROFILE`.
+2. The environment, when `NESSUS_URL` is set (or with `-env-prefix`).
+3. The default profile.
+
+So settings a client already passes in its environment keep working, and take
+precedence over the default profile. `doctor` says which one it used.
+
 ### Connecting to a scanner
 
-Without a scanner, only the report tools are available. To connect one, add these to the
-server's environment:
+Without a scanner, only the report tools are available. To connect one without a
+profile, add these to the server's environment:
 
 | Variable | Meaning |
 |---|---|
@@ -235,16 +276,19 @@ server's environment:
 | `NESSUS_MCP_ALLOWED_TARGETS` | Required with writes: the targets they may scan, comma-separated |
 | `NESSUS_MCP_AUDIT_LOG` | Where write attempts are recorded. Defaults to `nessus-mcp/audit.log` in the user's config directory |
 | `NESSUS_MCP_EXPORT_DIR` | Where `scan_export` writes files (owner-only permissions). Defaults to the first `NESSUS_MCP_REPORT_DIRS` entry, and must be inside one of them when they're set |
+| `NESSUS_PROFILE` | The profile to use, as `-profile` does |
+| `NESSUS_MCP_CONFIG` | The config file, instead of the default one |
 
 To read a second scanner's variables, start another instance with `-env-prefix`, for
 example `-env-prefix NESSUS_LAB` to read `NESSUS_LAB_URL` and so on. `config` and
-`doctor` take `-env-prefix` too.
+`doctor` take `-env-prefix` too. A profile is usually simpler.
 
 ### Commands
 
 | Command | What it does |
 |---|---|
 | `nessus-mcp` or `nessus-mcp serve` | Runs the MCP server over stdio, as MCP clients start it |
+| `nessus-mcp setup` | Saves a scanner's settings as a profile, after checking they connect |
 | `nessus-mcp config` | Prints the settings for your MCP client |
 | `nessus-mcp doctor` | Checks the scanner settings, connection, keys, and folders |
 | `nessus-mcp version` | Prints the version (`-version` works too) |

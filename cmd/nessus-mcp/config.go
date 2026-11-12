@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lanz/nessus-mcp/internal/server"
@@ -49,11 +50,14 @@ func configCmd(args []string, getenv func(string) string, stdout, stderr io.Writ
 	fs := flag.NewFlagSet(server.Name+" config", flag.ContinueOnError)
 	client := fs.String("client", "", "only this client: "+strings.Join(configClients, ", ")+" (default: all of them)")
 	prefix := fs.String("env-prefix", "NESSUS", "read the scanner's URL from PREFIX_URL")
-	setUsage(fs, stderr, "config [-client NAME] [-env-prefix PREFIX]",
+	profile := fs.String("profile", "", "start the server with this profile from the config file")
+	setUsage(fs, stderr, "config [-client NAME] [-profile NAME | -env-prefix PREFIX]",
 		"print the settings that add this server to your MCP clients, ready to paste, with this program's path and the "+
 			"scanner's URL filled in. It only prints, and never edits a client's files",
-		"the API keys are placeholders: replace "+accessKeyPlaceholder+" and "+secretKeyPlaceholder+" with the keys "+
-			"from the Nessus UI (Settings > My Account > API Keys). For .nessus reports only, remove the NESSUS_ variables")
+		"when a profile saved by `"+server.Name+" setup` applies, the settings hold no scanner settings, so there are "+
+			"no keys to fill in. Otherwise the API keys are placeholders: replace "+accessKeyPlaceholder+" and "+
+			secretKeyPlaceholder+" with the keys from the Nessus UI (Settings > My Account > API Keys). For .nessus "+
+			"reports only, remove the NESSUS_ variables")
 	if err := fs.Parse(args); err != nil {
 		return parseExit(err)
 	}
@@ -74,14 +78,38 @@ func configCmd(args []string, getenv func(string) string, stdout, stderr io.Writ
 	if *client != "" {
 		clients = []string{*client}
 	}
-	env := configEnv(*prefix, getenv)
+	src, err := resolveSource(*prefix, *profile, getenv)
+	if err != nil {
+		fmt.Fprintln(stderr, "config:", err)
+		return 1
+	}
+	var env map[string]string
+	var serveArgs []string
+	if src.profile != "" {
+		env = profileEnv(getenv)
+		// A profile named here, or by NESSUS_PROFILE, is named in the settings too; the
+		// server finds the default profile without one.
+		if *profile != "" || strings.TrimSpace(getenv("NESSUS_PROFILE")) != "" {
+			serveArgs = []string{"serve", "-profile", src.profile}
+		}
+	} else {
+		env = configEnv(*prefix, getenv)
+	}
 	for i, c := range clients {
 		if i > 0 {
 			fmt.Fprintln(stdout)
 		}
-		fmt.Fprint(stdout, clientConfig(c, bin, env))
+		fmt.Fprint(stdout, clientConfig(c, bin, serveArgs, env))
 	}
-	fmt.Fprintf(stderr, "\nReplace %s and %s with your API keys.\n", accessKeyPlaceholder, secretKeyPlaceholder)
+	if src.profile != "" {
+		fmt.Fprintf(stderr, "\nThe server uses %s, so the settings hold no keys.\n", src.describe())
+	} else {
+		fmt.Fprintf(stderr, "\nReplace %s and %s with your API keys, or save them with `%s setup` instead.\n",
+			accessKeyPlaceholder, secretKeyPlaceholder, server.Name)
+		if env["NESSUS_INSECURE"] != "" {
+			fmt.Fprintln(stderr, "Warning: NESSUS_INSECURE=true turns off TLS certificate verification; NESSUS_CA_BUNDLE is safer.")
+		}
+	}
 	if isTemporary(bin) {
 		fmt.Fprintf(stderr, "Note: %s is a temporary build (go run). Install the binary, for example with go install, and run config from it.\n", bin)
 	}
@@ -109,17 +137,36 @@ func configEnv(prefix string, getenv func(string) string) map[string]string {
 		}
 		env["NESSUS_CA_BUNDLE"] = ca
 	}
-	if d := get("NESSUS_MCP_REPORT_DIRS"); d != "" {
+	if b, err := strconv.ParseBool(get(prefix + "_INSECURE")); err == nil && b {
+		env["NESSUS_INSECURE"] = "true"
+	}
+	for k, v := range profileEnv(getenv) {
+		env[k] = v
+	}
+	return env
+}
+
+// profileEnv is the environment the client gives the server when a profile holds the
+// scanner's settings: only the report folders, when they're set here.
+func profileEnv(getenv func(string) string) map[string]string {
+	env := map[string]string{}
+	if d := strings.TrimSpace(getenv("NESSUS_MCP_REPORT_DIRS")); d != "" {
 		env["NESSUS_MCP_REPORT_DIRS"] = d
 	}
 	return env
 }
 
 // clientConfig is one client's settings for this server, with a heading saying where
-// they go.
-func clientConfig(client, bin string, env map[string]string) string {
+// they go. args and env may be empty.
+func clientConfig(client, bin string, args []string, env map[string]string) string {
 	var b strings.Builder
-	local := map[string]any{"command": bin, "env": env}
+	local := map[string]any{"command": bin}
+	if len(args) > 0 {
+		local["args"] = args
+	}
+	if len(env) > 0 {
+		local["env"] = env
+	}
 	switch client {
 	case "claude-code":
 		b.WriteString("# Claude Code: run this command\n")
@@ -128,13 +175,21 @@ func clientConfig(client, bin string, env map[string]string) string {
 		for _, k := range sortedKeys(env) {
 			b.WriteString(" -e " + shellQuote(k+"="+filepath.ToSlash(env[k])))
 		}
-		b.WriteString(" -- " + shellQuote(filepath.ToSlash(bin)) + "\n")
+		b.WriteString(" -- " + shellQuote(filepath.ToSlash(bin)))
+		for _, a := range args {
+			b.WriteString(" " + shellQuote(a))
+		}
+		b.WriteString("\n")
 	case "claude-desktop":
 		fmt.Fprintf(&b, "# Claude Desktop: add to %s (Settings > Developer > Edit Config)\n", desktopConfigPath())
 		b.WriteString(jsonConfig("mcpServers", local))
 	case "vscode":
 		b.WriteString("# VS Code: add to .vscode/mcp.json in a workspace, or to your user mcp.json\n")
-		b.WriteString(jsonConfig("servers", map[string]any{"type": "stdio", "command": bin, "env": env}))
+		vs := map[string]any{"type": "stdio"}
+		for k, v := range local {
+			vs[k] = v
+		}
+		b.WriteString(jsonConfig("servers", vs))
 	case "cursor":
 		b.WriteString("# Cursor: add to ~/.cursor/mcp.json\n")
 		b.WriteString(jsonConfig("mcpServers", local))
@@ -147,9 +202,18 @@ func clientConfig(client, bin string, env map[string]string) string {
 	case "codex":
 		b.WriteString("# Codex: add to ~/.codex/config.toml\n")
 		fmt.Fprintf(&b, "[mcp_servers.%s]\ncommand = %s\n", serverName, tomlString(bin))
-		fmt.Fprintf(&b, "\n[mcp_servers.%s.env]\n", serverName)
-		for _, k := range sortedKeys(env) {
-			fmt.Fprintf(&b, "%s = %s\n", k, tomlString(env[k]))
+		if len(args) > 0 {
+			quoted := make([]string, len(args))
+			for i, a := range args {
+				quoted[i] = tomlString(a)
+			}
+			fmt.Fprintf(&b, "args = [%s]\n", strings.Join(quoted, ", "))
+		}
+		if len(env) > 0 {
+			fmt.Fprintf(&b, "\n[mcp_servers.%s.env]\n", serverName)
+			for _, k := range sortedKeys(env) {
+				fmt.Fprintf(&b, "%s = %s\n", k, tomlString(env[k]))
+			}
 		}
 	}
 	return b.String()

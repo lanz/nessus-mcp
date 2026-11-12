@@ -1,12 +1,12 @@
 # Connecting MCP clients
 
-How to add the Nessus MCP server to each MCP client. First, [install it](../README.md#install). Then:
+How to add the Nessus MCP server to each MCP client. First, [install it](../README.md#install), and save your scanner's settings once with `nessus-mcp setup` (see [Profiles](../README.md#profiles)), so no client needs the API keys. Then:
 
 ```bash
 nessus-mcp config
 ```
 
-prints every client's settings below with this computer's path to the binary and your scanner's URL (from `NESSUS_URL`) already filled in, and quoted correctly; `-client NAME` prints one (`claude-code`, `claude-desktop`, `vscode`, `cursor`, `devin-desktop`, `gemini`, or `codex`). It only prints, and never edits a client's files. The API keys are always placeholders: replace `YOUR_ACCESS_KEY` and `YOUR_SECRET_KEY` with a key pair from **Settings > My Account > API Keys** in Nessus.
+prints every client's settings below with this computer's path to the binary already filled in, and quoted correctly; `-client NAME` prints one (`claude-code`, `claude-desktop`, `vscode`, `cursor`, `devin-desktop`, `gemini`, or `codex`). It only prints, and never edits a client's files. With a saved profile, the settings hold no scanner settings. Without one, they hold your scanner's URL (from `NESSUS_URL`) and placeholder keys: replace `YOUR_ACCESS_KEY` and `YOUR_SECRET_KEY` with a key pair from **Settings > My Account > API Keys** in Nessus.
 
 In the examples, `/path/to/nessus-mcp` is the binary's full path. On Windows, JSON needs doubled backslashes (`"C:\\tools\\nessus-mcp.exe"`), and shell commands take forward slashes. For `.nessus` reports only, with no scanner, leave out the `NESSUS_URL` and key variables.
 
@@ -212,7 +212,8 @@ Inside the container, `localhost` is the container itself: use the scanner's hos
 | The client says the server failed to start | The path is wrong, or a Windows path in JSON has single backslashes | Run `nessus-mcp config -client NAME` and paste its output, which has the right path and escaping |
 | "its TLS certificate isn't trusted" | Nessus signs its certificate with its own CA | Download the CA from `https://<scanner>:8834/getcert` and set `NESSUS_CA_BUNDLE` to it |
 | "doesn't match the host name" | `NESSUS_URL` uses an IP address, or a name the certificate doesn't list | Use the host name in the scanner's certificate |
-| "the scanner rejected the API keys" | The keys are wrong, or were regenerated in the Nessus UI, which invalidates the old pair | Generate a new pair, and update the client's settings |
+| The scanner works in one terminal, but not in the client or another terminal | The variables are set in a shell startup file, such as Git Bash's `~/.bashrc`, which only programs started from that shell see | In that shell, run `nessus-mcp setup -from-env NESSUS` to save them as a profile, and remove the `NESSUS_` variables from the client's settings |
+| "the scanner rejected the API keys" | The keys are wrong, or were regenerated in the Nessus UI, which invalidates the old pair | Generate a new pair, and run `nessus-mcp setup` again (or update the client's settings) |
 | No scan tools, and `server_status` says mode `restricted` | The scanner's license doesn't include the scan API, which is common on Nessus Professional and Expert | The plugin and policy tools still work. Export scans as `.nessus` files from the web UI, and use the report tools |
 | No `scan_export` | No export folder is set | Set `NESSUS_MCP_EXPORT_DIR`, or `NESSUS_MCP_REPORT_DIRS` |
 | `agent_list` says it needs an administrator | Nessus Manager 10.12 and later limit agent listings to administrators | Use an administrator's API keys |

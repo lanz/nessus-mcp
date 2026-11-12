@@ -212,7 +212,7 @@ func sentence(t string) string {
 
 // placeholders name what a flag takes, by the flag's name, in place of its Go type.
 var placeholders = map[string]string{
-	"env-prefix": "PREFIX", "client": "NAME",
+	"env-prefix": "PREFIX", "client": "NAME", "profile": "NAME", "from-env": "PREFIX",
 }
 
 // upperFirst capitalizes the first letter of s.

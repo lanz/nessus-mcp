@@ -22,6 +22,8 @@ import (
 )
 
 const (
+	// maxTargets bounds a scan's target list in scan_details. A list can name thousands
+	// of hosts; scan_find_target checks a host against all of it.
 	maxTargets      = 2000
 	maxAttribute    = 4000
 	defaultTopRows  = 25
@@ -250,10 +252,12 @@ type historyRow struct {
 }
 
 type scanDetailsOut struct {
-	ScanID        int            `json:"scan_id"`
-	Name          string         `json:"name"`
-	Status        string         `json:"status"`
-	Targets       string         `json:"targets,omitempty"`
+	ScanID  int    `json:"scan_id"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Targets string `json:"targets,omitempty"`
+	// TargetsBytes is set when the target list is longer than shown.
+	TargetsBytes  int            `json:"targets_bytes,omitempty" jsonschema:"set when targets is cut short: the full list's length in bytes. Use scan_find_target to check whether a host is a target"`
 	Policy        string         `json:"policy,omitempty"`
 	Scanner       string         `json:"scanner,omitempty"`
 	Start         string         `json:"start,omitempty"`
@@ -288,7 +292,7 @@ func (st *scanTools) details(ctx context.Context, _ *mcp.CallToolRequest, in sca
 		return nil, scanDetailsOut{}, scannerError(err, fmt.Sprintf("scan %d", in.ScanID))
 	}
 	out := scanDetailsOut{
-		ScanID: in.ScanID, Name: d.Info.Name, Status: d.Info.Status, Targets: truncate(d.Info.Targets, maxTargets),
+		ScanID: in.ScanID, Name: d.Info.Name, Status: d.Info.Status, Targets: truncate(d.Info.Targets, maxTargets), TargetsBytes: cutLength(d.Info.Targets, maxTargets),
 		Policy: d.Info.Policy, Scanner: d.Info.ScannerName, Start: d.Info.ScanStart.String(), End: d.Info.ScanEnd.String(),
 		BySeverity: map[string]int{}, TotalHosts: len(d.Hosts), Hosts: []scanHostRow{}, Findings: []vulnRow{},
 		HistoryCount: len(d.History), History: []historyRow{},
@@ -485,8 +489,14 @@ type pluginDetailsOut struct {
 	Name       string              `json:"name"`
 	Family     string              `json:"family"`
 	Attributes map[string][]string `json:"attributes"`
-	Note       string              `json:"note,omitempty"`
+	// TruncatedFields names the attributes cut short.
+	TruncatedFields []string `json:"truncated_fields,omitempty" jsonschema:"attributes cut short because they're longer than this tool returns; the full text is in the Nessus UI"`
+	Note            string   `json:"note,omitempty"`
 }
+
+// longAttributes are the plugin attributes a user reads as a whole, kept up to
+// maxDescription; the rest are kept up to maxAttribute.
+var longAttributes = map[string]bool{"description": true, "synopsis": true, "solution": true}
 
 func (st *scanTools) pluginDetails(ctx context.Context, _ *mcp.CallToolRequest, in pluginDetailsIn) (*mcp.CallToolResult, pluginDetailsOut, error) {
 	if err := positive("plugin_id", in.PluginID); err != nil {
@@ -498,7 +508,15 @@ func (st *scanTools) pluginDetails(ctx context.Context, _ *mcp.CallToolRequest, 
 	}
 	out := pluginDetailsOut{PluginID: p.ID, Name: p.Name, Family: p.Family, Attributes: map[string][]string{}}
 	for _, a := range p.Attributes {
-		out.Attributes[a.Name] = append(out.Attributes[a.Name], truncate(strings.TrimSpace(a.Value), maxAttribute))
+		n := maxAttribute
+		if longAttributes[a.Name] {
+			n = maxDescription
+		}
+		var cut []string
+		out.Attributes[a.Name] = append(out.Attributes[a.Name], clip(strings.TrimSpace(a.Value), n, a.Name, &cut))
+		if len(cut) > 0 && !slices.Contains(out.TruncatedFields, a.Name) {
+			out.TruncatedFields = append(out.TruncatedFields, a.Name)
+		}
 	}
 	if len(out.Attributes) == 0 {
 		out.Note = "The scanner returned no details for this plugin. Its plugin feed may still be loading or incomplete; see server_status."

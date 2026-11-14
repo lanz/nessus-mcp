@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -134,6 +136,33 @@ func TestHostsAndPlugin(t *testing.T) {
 	}
 	if msg := call(t, cs, "report_plugin", map[string]any{"path": week1, "plugin_id": 1}, nil); !strings.Contains(msg, "isn't in this report") {
 		t.Errorf("unknown plugin: %q", msg)
+	}
+}
+
+// A long description comes back whole, and one past the cap is named as cut.
+func TestReportPluginLongDescription(t *testing.T) {
+	data, err := os.ReadFile(week1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`(?s)<description>.*?</description>`)
+	withDescription := func(desc string) string {
+		path := filepath.Join(t.TempDir(), "long.nessus")
+		if err := os.WriteFile(path, re.ReplaceAll(data, []byte("<description>"+desc+"</description>")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	cs := client(t, ReportOptions{})
+	var p pluginOut
+	call(t, cs, "report_plugin", map[string]any{"path": withDescription(longDescription), "plugin_id": 200001}, &p)
+	if p.Description != longDescription || len(p.TruncatedFields) != 0 {
+		t.Errorf("description: %d bytes of %d, truncated %v", len(p.Description), len(longDescription), p.TruncatedFields)
+	}
+	huge := strings.Repeat("x", maxDescription+100)
+	call(t, cs, "report_plugin", map[string]any{"path": withDescription(huge), "plugin_id": 200001}, &p)
+	if len(p.Description) != maxDescription || !slices.Equal(p.TruncatedFields, []string{"description"}) {
+		t.Errorf("past the cap: %d bytes, truncated %v", len(p.Description), p.TruncatedFields)
 	}
 }
 

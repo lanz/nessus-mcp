@@ -7,6 +7,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,6 +57,21 @@ func fullScanner(t *testing.T, edition string, scanAPI bool) *httptest.Server {
 			_, _ = w.Write([]byte(props))
 		case r.URL.Path == "/server/status":
 			_, _ = w.Write([]byte(`{"status":"ready"}`))
+		case r.URL.Path == "/plugins/plugin/200099":
+			// A monthly rollup's description lists every vulnerability it fixes.
+			p := map[string]any{"id": 200099, "name": "KB0000000: Example Monthly Rollup", "family_name": "Windows : Microsoft Bulletins",
+				"attributes": []map[string]string{
+					{"attribute_name": "description", "attribute_value": longDescription},
+					{"attribute_name": "solution", "attribute_value": "Apply the rollup."},
+					{"attribute_name": "plugin_type", "attribute_value": strings.Repeat("x", 5000)},
+				}}
+			_ = json.NewEncoder(w).Encode(p)
+		case r.URL.Path == "/scans/14":
+			// A scan whose target list is longer than scan_details shows.
+			var d map[string]any
+			_ = json.Unmarshal(read("scan_12.json"), &d)
+			d["info"].(map[string]any)["targets"] = longTargets
+			_ = json.NewEncoder(w).Encode(d)
 		case r.URL.Path == "/scans/13":
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"error":"API is not available"}`))
@@ -202,6 +218,44 @@ func TestScanDetails(t *testing.T) {
 	call(t, cs, "scan_details", map[string]any{"scan_id": 12, "hosts_limit": 1, "findings_limit": 1, "min_severity": "info"}, &out)
 	if len(out.Hosts) != 1 || len(out.Findings) != 1 || out.TotalFindings != 3 {
 		t.Errorf("limits: %d hosts, %d of %d findings", len(out.Hosts), len(out.Findings), out.TotalFindings)
+	}
+}
+
+// longDescription is about the size of a real rollup's (KB4022715's is 11,736 bytes),
+// with its last vulnerability at the end, where a cut at 4,000 bytes used to drop it.
+var longDescription = strings.Repeat("A remote code execution vulnerability exists in a Windows component. ", 170) +
+	"The last one: CVE-2017-0000."
+
+// longTargets is a target list of about 5,000 bytes.
+var longTargets = func() string {
+	var ts []string
+	for i := range 400 {
+		ts = append(ts, fmt.Sprintf("10.0.%d.%d", i/250, i%250))
+	}
+	return strings.Join(ts, ", ")
+}()
+
+// Text cut short says so: descriptions come back whole, and what's still cut is named.
+func TestScannerTruncation(t *testing.T) {
+	cs := scanSession(t, "manager", true, "")
+	var p pluginDetailsOut
+	call(t, cs, "plugin_details", map[string]any{"plugin_id": 200099}, &p)
+	if got := p.Attributes["description"]; len(got) != 1 || got[0] != longDescription {
+		t.Errorf("description: %d bytes of %d", len(strings.Join(got, "")), len(longDescription))
+	}
+	if !slices.Equal(p.TruncatedFields, []string{"plugin_type"}) || len(p.Attributes["plugin_type"][0]) != maxAttribute {
+		t.Errorf("truncated fields = %v", p.TruncatedFields)
+	}
+
+	var d scanDetailsOut
+	call(t, cs, "scan_details", map[string]any{"scan_id": 14}, &d)
+	if len(d.Targets) > maxTargets || d.TargetsBytes != len(longTargets) {
+		t.Errorf("targets: %d bytes shown, targets_bytes %d, want %d", len(d.Targets), d.TargetsBytes, len(longTargets))
+	}
+	d = scanDetailsOut{} // targets_bytes is left out when the list is whole
+	call(t, cs, "scan_details", map[string]any{"scan_id": 12}, &d)
+	if d.TargetsBytes != 0 {
+		t.Errorf("a short target list reports targets_bytes %d", d.TargetsBytes)
 	}
 }
 

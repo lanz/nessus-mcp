@@ -138,7 +138,10 @@ func (it *inventoryTools) families(ctx context.Context, _ *mcp.CallToolRequest, 
 		}
 		out.Matched++
 		if len(out.Plugins) < limit {
-			p.Name = truncate(p.Name, maxAttribute)
+			if len(p.Name) > maxAttribute {
+				// Names are short in practice; a cut one says so.
+				p.Name = truncate(p.Name, maxAttribute) + "…"
+			}
 			out.Plugins = append(out.Plugins, p)
 		}
 	}
@@ -189,15 +192,17 @@ type policiesIn struct {
 }
 
 type policyRow struct {
-	ID           int    `json:"id"`
-	Name         string `json:"name"`
-	Description  string `json:"description,omitempty"`
-	TemplateUUID string `json:"template_uuid,omitempty"`
-	Owner        string `json:"owner,omitempty"`
-	Shared       bool   `json:"shared"`
-	Visibility   string `json:"visibility,omitempty"`
-	Created      string `json:"created,omitempty"`
-	Modified     string `json:"modified,omitempty"`
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// DescriptionCut is set when the description is longer than shown.
+	DescriptionCut bool   `json:"description_truncated,omitempty" jsonschema:"the description is longer than shown"`
+	TemplateUUID   string `json:"template_uuid,omitempty"`
+	Owner          string `json:"owner,omitempty"`
+	Shared         bool   `json:"shared"`
+	Visibility     string `json:"visibility,omitempty"`
+	Created        string `json:"created,omitempty"`
+	Modified       string `json:"modified,omitempty"`
 }
 
 type policiesOut struct {
@@ -217,7 +222,8 @@ func (it *inventoryTools) policies(ctx context.Context, _ *mcp.CallToolRequest, 
 			continue
 		}
 		out.Policies = append(out.Policies, policyRow{ID: p.ID, Name: p.Name, Description: truncate(p.Description, maxAttribute),
-			TemplateUUID: p.TemplateUUID, Owner: p.Owner, Shared: p.Shared != 0, Visibility: p.Visibility,
+			DescriptionCut: len(p.Description) > maxAttribute,
+			TemplateUUID:   p.TemplateUUID, Owner: p.Owner, Shared: p.Shared != 0, Visibility: p.Visibility,
 			Created: unix(p.Created), Modified: unix(p.Modified)})
 	}
 	slices.SortFunc(out.Policies, func(a, b policyRow) int { return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })

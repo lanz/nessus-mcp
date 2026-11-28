@@ -116,7 +116,9 @@ func manifest(version string) (map[string]any, error) {
 		"documentation": server.ProjectURL + "#readme",
 		"support":       server.ProjectURL + "/issues",
 		"license":       "GPL-3.0-or-later",
-		"keywords":      []string{"tenable", "nessus", "vulnerability", "scanner", "security", "nessus manager", "agents"},
+		// build-release.sh copies docs/images/icon.png into the bundle.
+		"icon":     "icon.png",
+		"keywords": []string{"tenable", "nessus", "vulnerability", "scanner", "security", "nessus manager", "agents"},
 		"server": map[string]any{
 			"type":        "binary",
 			"entry_point": Bin("darwin"),

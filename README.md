@@ -419,7 +419,7 @@ scripts/build-release.sh v0.0.0-dev   # cross-compile every release target into 
 
 CI runs the same checks on every pull request.
 
-`docs/images/social-preview.png` is the banner at the top of this README and the repository's link preview, which is set by hand under **Settings > Social preview**.
+The project's images are in `docs/images/`: `icon.png` is the icon (the extension bundles it, and the MCP Registry entry links to it; `internal/server/icon.png` is a 128-pixel copy the server sends to clients), and `social-preview.png` is the banner at the top of this README and the repository's link preview, which is set by hand under **Settings > Social preview**.
 
 ## License
 

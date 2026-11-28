@@ -6,6 +6,9 @@
 package server
 
 import (
+	_ "embed"
+	"encoding/base64"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/lanz/nessus-mcp/internal/tools"
@@ -17,6 +20,19 @@ const Name = "nessus-mcp"
 
 // ProjectURL is reported to MCP clients as the server's website.
 const ProjectURL = "https://github.com/lanz/nessus-mcp"
+
+// iconPNG is the server's icon, 128 pixels square, which MCP clients that show
+// servers' icons display. It's sent as a data URI, so showing it fetches nothing. The
+// 512-pixel version, for the extension and the MCP Registry, is docs/images/icon.png.
+//
+//go:embed icon.png
+var iconPNG []byte
+
+// Icons are the server's icons, as MCP clients get them.
+func Icons() []mcp.Icon {
+	return []mcp.Icon{{Source: "data:image/png;base64," + base64.StdEncoding.EncodeToString(iconPNG),
+		MIMEType: "image/png", Sizes: []string{"128x128"}}}
+}
 
 const instructions = `Tools for a local Tenable Nessus scanner and for .nessus report files.
 server_status shows which scanner is connected and which tools its license allows.
@@ -38,7 +54,7 @@ type Options struct {
 // New returns the MCP server with every tool registered.
 func New(opts Options) (*mcp.Server, error) {
 	s := mcp.NewServer(
-		&mcp.Implementation{Name: Name, Title: "Nessus MCP Server", Version: version.Get(), WebsiteURL: ProjectURL},
+		&mcp.Implementation{Name: Name, Title: "Nessus MCP Server", Version: version.Get(), WebsiteURL: ProjectURL, Icons: Icons()},
 		&mcp.ServerOptions{Instructions: instructions},
 	)
 	if err := tools.RegisterReports(s, tools.ReportOptions{Dirs: opts.ReportDirs}); err != nil {

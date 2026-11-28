@@ -326,6 +326,41 @@ func TestProfileWrites(t *testing.T) {
 	}
 }
 
+// The Claude Desktop extension passes every one of its settings, empty when they aren't
+// filled in. A profile it names is used, write tools and all; with nothing filled in,
+// the default profile is.
+func TestExtensionEnvironment(t *testing.T) {
+	path := writeSettings(t, Settings{Default: "prod", Profiles: map[string]Profile{
+		"prod": {URL: "https://prod:8834", AccessKey: "a", SecretKey: "b"},
+		"lab":  {URL: "https://lab:8834", AccessKey: "c", SecretKey: "d", EnableWrites: true, AllowedTargets: "192.0.2.0/28"},
+	}})
+	extension := func(profile, url string) func(string) string {
+		env := map[string]string{
+			"NESSUS_MCP_CONFIG": path, "NESSUS_PROFILE": profile, "NESSUS_URL": url, "NESSUS_ACCESS_KEY": "",
+			"NESSUS_SECRET_KEY": "", "NESSUS_CA_BUNDLE": "", "NESSUS_INSECURE": "", "NESSUS_MCP_REPORT_DIRS": "",
+			"NESSUS_MCP_EXPORT_DIR": "",
+		}
+		return func(k string) string { return env[k] }
+	}
+
+	src, err := resolveSource("NESSUS", "", extension("lab", ""))
+	if err != nil || src.profile != "lab" || !writes(src).Enabled || src.getenv("NESSUS_URL") != "https://lab:8834" {
+		t.Errorf("a named profile: %+v (%v)", src, err)
+	}
+	// A named profile wins over the URL fields too.
+	if src, _ := resolveSource("NESSUS", "", extension("lab", "https://other:8834")); src.profile != "lab" {
+		t.Errorf("a named profile and a URL: profile %q", src.profile)
+	}
+	src, err = resolveSource("NESSUS", "", extension("", ""))
+	if err != nil || src.profile != "prod" || writes(src).Enabled {
+		t.Errorf("nothing filled in: %+v (%v)", src, err)
+	}
+	src, err = resolveSource("NESSUS", "", extension("", "https://other:8834"))
+	if err != nil || src.profile != "" || src.getenv("NESSUS_URL") != "https://other:8834" || writes(src).Enabled {
+		t.Errorf("a URL filled in: %+v (%v)", src, err)
+	}
+}
+
 // Asked in a terminal, setup offers the saved settings as the answers' defaults.
 func TestSetupAsks(t *testing.T) {
 	old, oldIn := stdinIsTerminal, stdin

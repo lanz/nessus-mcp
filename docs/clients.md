@@ -25,7 +25,7 @@ The keys go in the client's settings file, in plain text, so keep that file to y
 
 ## Claude Desktop
 
-**The easiest way:** download `nessus-mcp_<version>.mcpb` from the [latest release](https://github.com/lanz/nessus-mcp/releases/latest) and open it, or drag it onto **Settings > Extensions**. Claude Desktop asks for the scanner's URL, the API keys (which it treats as secrets), a CA certificate, and the report and export folders. Every setting is optional: with none, the report tools still work. The extension doesn't offer the write tools; to use them, install the binary instead.
+**The easiest way:** download `nessus-mcp_<version>.mcpb` from the [latest release](https://github.com/lanz/nessus-mcp/releases/latest) and open it, or drag it onto **Settings > Extensions**. Claude Desktop asks for the scanner's URL, the API keys (which it treats as secrets), a CA certificate, and the report and export folders, or the name of a profile saved with `nessus-mcp setup`. Every setting is optional. With the scanner's settings empty, the extension uses the default profile, if there is one; with none, the report tools still work. The write tools come only from a profile that turns them on, with `nessus-mcp setup -allow-writes TARGETS`: name it in the extension's **Profile** setting, or make it the default. The server reads the scanner's license when it starts, so start Claude Desktop with the scanner reachable, or restart it once it is.
 
 **Or, with a binary you installed:** choose **Settings > Developer > Edit Config**, and add the server to `claude_desktop_config.json`:
 

@@ -23,8 +23,10 @@ Releases are on the [releases page](https://github.com/lanz/nessus-mcp/releases)
 
 - **Claude Desktop extension.** Download `nessus-mcp_<version>.mcpb` and open it, or
   drag it onto **Settings > Extensions**. Claude Desktop asks for the scanner's URL,
-  the API keys, and the folders; every setting is optional. It holds a universal macOS
-  binary and Windows and Linux (x64) binaries. It doesn't offer the write tools.
+  the API keys, and the folders, or the name of a [profile](#profiles); every setting is
+  optional, and with the scanner's left empty, it uses the default profile. It holds a
+  universal macOS binary and Windows and Linux (x64) binaries. The write tools come only
+  from a profile that turns them on (`setup -allow-writes`).
 - **A binary.** Download the archive for your platform (macOS, Linux, or Windows; x64
   or Arm), unpack it, and put `nessus-mcp` somewhere on your path. Then run
   `nessus-mcp config` for your client's settings (see [Configuration](#configuration)).

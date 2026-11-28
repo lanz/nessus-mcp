@@ -45,14 +45,12 @@ func TestManifest(t *testing.T) {
 	env := m["server"].(map[string]any)["mcp_config"].(map[string]any)["env"].(map[string]string)
 	ref := regexp.MustCompile(`^\$\{user_config\.([a-z_]+)\}$`)
 	used := map[string]bool{}
-	if env["NESSUS_MCP_ENABLE_WRITES"] != "false" {
-		t.Errorf("NESSUS_MCP_ENABLE_WRITES = %q, want false", env["NESSUS_MCP_ENABLE_WRITES"])
+	// The write tools come only from a profile, which the extension names.
+	if env["NESSUS_PROFILE"] != "${user_config.profile}" {
+		t.Errorf("NESSUS_PROFILE = %q, want the profile setting", env["NESSUS_PROFILE"])
 	}
 	for k, v := range env {
-		if k == "NESSUS_MCP_ENABLE_WRITES" {
-			continue
-		}
-		if strings.Contains(k, "WRITES") || strings.Contains(k, "ALLOWED") {
+		if strings.Contains(k, "WRITES") || strings.Contains(k, "ALLOWED") || strings.Contains(k, "AUDIT") {
 			t.Errorf("the extension sets %s", k)
 		}
 		sub := ref.FindStringSubmatch(v)

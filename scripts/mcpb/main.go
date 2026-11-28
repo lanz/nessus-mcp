@@ -61,7 +61,8 @@ func Bin(platform string) string {
 
 // userConfig is what Claude Desktop asks for when the extension is installed. Every
 // setting is optional: with no scanner, the report tools still work. The write tools
-// aren't offered here; they stay a deliberate step, in a client's own settings.
+// aren't settings here: they come from a profile that `nessus-mcp setup -allow-writes`
+// saved, which keeps turning them on a deliberate step, with its target allowlist.
 func userConfig() map[string]any {
 	opt := func(typ, title, desc string, extra ...any) map[string]any {
 		m := map[string]any{"type": typ, "title": title, "description": desc, "required": false}
@@ -74,8 +75,13 @@ func userConfig() map[string]any {
 		return m
 	}
 	return map[string]any{
+		"profile": opt("string", "Profile",
+			"A scanner profile saved with `nessus-mcp setup`, by name. It's used instead of the settings below, with its "+
+				"write tools if it turns them on. Leave empty to use the settings below, or, when they're empty too, the "+
+				"default profile."),
 		"scanner_url": opt("string", "Scanner URL",
-			"The Nessus scanner, such as https://nessus.example.com:8834. Leave empty to use only the .nessus report tools."),
+			"The Nessus scanner, such as https://nessus.example.com:8834. Leave empty to use a profile saved with "+
+				"`nessus-mcp setup`, or only the .nessus report tools."),
 		"access_key": opt("string", "Access key",
 			"The API user's access key, from Settings > My Account > API Keys in Nessus.", "sensitive", true),
 		"secret_key": opt("string", "Secret key", "The API user's secret key.", "sensitive", true),
@@ -108,8 +114,8 @@ func manifest(version string) (map[string]any, error) {
 		"long_description": "Connects to a Nessus scanner with an API key and offers the tools its license allows: scans, " +
 			"results, plugins, and policies, and, on Nessus Manager, linked scanners, agents, and agent groups. The report " +
 			"tools analyze .nessus files from any edition, with no scanner at all: summaries, findings, hosts, and " +
-			"comparisons between two scans. It only reads: the tools that change a scanner are off, and this extension " +
-			"doesn't offer them.",
+			"comparisons between two scans. The tools that change a scanner (Nessus Manager only) are off unless a " +
+			"profile saved with `nessus-mcp setup -allow-writes` turns them on, limited to the targets it lists.",
 		"author":        map[string]string{"name": "Lance Duvall", "url": "https://github.com/lanz"},
 		"repository":    map[string]string{"type": "git", "url": server.ProjectURL},
 		"homepage":      server.ProjectURL,
@@ -133,9 +139,9 @@ func manifest(version string) (map[string]any, error) {
 					"NESSUS_INSECURE":        "${user_config.insecure}",
 					"NESSUS_MCP_REPORT_DIRS": "${user_config.report_dir}",
 					"NESSUS_MCP_EXPORT_DIR":  "${user_config.export_dir}",
-					// Off whatever the user's own environment says: the extension doesn't
-					// offer the write tools.
-					"NESSUS_MCP_ENABLE_WRITES": "false",
+					// A named profile takes precedence over the settings above. The write
+					// tools come only from a profile that turns them on.
+					"NESSUS_PROFILE": "${user_config.profile}",
 				},
 				"platform_overrides": map[string]any{
 					"win32": command("win32"),

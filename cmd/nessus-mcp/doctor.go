@@ -98,10 +98,24 @@ func doctor(ctx context.Context, args []string, getenv func(string) string, stdo
 		}
 	}
 
-	// The write tools.
-	sc.Writes = writes(getenv)
-	if sc.Writes.Err != nil {
+	// The write tools: whether they're on, for which targets, and where that's set.
+	sc.Writes = writes(src)
+	switch {
+	case sc.Writes.Err != nil:
 		bad("write tools: %v", sc.Writes.Err)
+	case sc.Writes.Enabled:
+		where := "the environment"
+		if src.profileWrites {
+			where = "the " + src.profile + " profile"
+		}
+		ok("write tools: on (%s), limited to %s; audit log %s", where,
+			strings.TrimSpace(src.getenv("NESSUS_MCP_ALLOWED_TARGETS")), sc.Writes.Audit.Path())
+	default:
+		hint := "`" + server.Name + " setup -allow-writes TARGETS` turns them on"
+		if src.profile != "" {
+			hint = "`" + server.Name + " setup -profile " + src.profile + " -allow-writes TARGETS` turns them on"
+		}
+		ok("write tools: off, so the scanner is read-only; %s", hint)
 	}
 
 	// What the server would offer, and why, as server_status says.

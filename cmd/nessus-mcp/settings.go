@@ -30,6 +30,13 @@ type Profile struct {
 	SecretKey string `json:"secret_key"`
 	CABundle  string `json:"ca_bundle,omitempty"`
 	Insecure  bool   `json:"insecure,omitempty"`
+	// EnableWrites offers the write tools (Nessus Manager only), limited to
+	// AllowedTargets, which it requires. AuditLog is where they record each action;
+	// empty is the default. A profile without EnableWrites leaves the write settings to
+	// the environment (NESSUS_MCP_ENABLE_WRITES and so on).
+	EnableWrites   bool   `json:"enable_writes,omitempty"`
+	AllowedTargets string `json:"allowed_targets,omitempty"`
+	AuditLog       string `json:"audit_log,omitempty"`
 }
 
 // Settings is the config file.
@@ -148,6 +155,18 @@ type source struct {
 	prefix string
 	// profile and path are set when the settings come from the config file.
 	profile, path string
+	// profileWrites is set when the profile turns the write tools on, so their settings
+	// come from it too.
+	profileWrites bool
+}
+
+// writesName says where a write setting comes from, for messages:
+// NESSUS_MCP_ALLOWED_TARGETS, or the profile's allowed_targets.
+func (s source) writesName(setting string) string {
+	if s.profileWrites {
+		return fmt.Sprintf("the %s profile's %s", s.profile, strings.ToLower(setting))
+	}
+	return "NESSUS_MCP_" + setting
 }
 
 // name says where a setting comes from, for messages: NESSUS_ACCESS_KEY, or the
@@ -228,6 +247,13 @@ func resolveSource(prefix, profile string, getenv func(string) string) (source, 
 		prefix + "_CA_BUNDLE":  p.CABundle,
 		prefix + "_INSECURE":   strconv.FormatBool(p.Insecure),
 	}
+	// A profile that turns the write tools on supplies all of their settings; one that
+	// doesn't leaves them to the environment, as before profiles had them.
+	if p.EnableWrites {
+		values["NESSUS_MCP_ENABLE_WRITES"] = "true"
+		values["NESSUS_MCP_ALLOWED_TARGETS"] = p.AllowedTargets
+		values["NESSUS_MCP_AUDIT_LOG"] = p.AuditLog
+	}
 	return source{
 		getenv: func(k string) string {
 			if v, ok := values[k]; ok {
@@ -235,6 +261,6 @@ func resolveSource(prefix, profile string, getenv func(string) string) (source, 
 			}
 			return getenv(k)
 		},
-		prefix: prefix, profile: profile, path: path,
+		prefix: prefix, profile: profile, path: path, profileWrites: p.EnableWrites,
 	}, nil
 }

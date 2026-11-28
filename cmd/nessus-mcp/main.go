@@ -27,7 +27,8 @@
 //	NESSUS_MCP_EXPORT_DIR   where scan_export writes files; defaults to the first report
 //	                        directory, and must be inside one when they're set
 //
-// Tools that change the scanner (Nessus Manager only) are off unless:
+// Tools that change the scanner (Nessus Manager only) are off unless a profile turns
+// them on (setup -allow-writes TARGETS), or:
 //
 //	NESSUS_MCP_ENABLE_WRITES     "true"
 //	NESSUS_MCP_ALLOWED_TARGETS   the targets they may scan: IPs, CIDR blocks, ranges, host
@@ -169,7 +170,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 	if scanner.ExportErr != nil {
 		fmt.Fprintln(stderr, server.Name+":", scanner.ExportErr)
 	}
-	scanner.Writes = writes(getenv)
+	scanner.Writes = writes(src)
 	if scanner.Writes.Err != nil {
 		fmt.Fprintln(stderr, server.Name+": writes disabled:", scanner.Writes.Err)
 	} else if scanner.Writes.Enabled {
@@ -246,40 +247,49 @@ func connect(ctx context.Context, src source, stderr io.Writer) *tools.Scanner {
 	return sc
 }
 
-// writes reads the write-tool settings. Any problem leaves the write tools off, with the
-// reason reported by server_status.
-func writes(getenv func(string) string) *tools.Writes {
+// defaultAuditLog is where the write tools record each action when no audit log is set:
+// nessus-mcp/audit.log in the user's config folder. Tests replace it.
+var defaultAuditLog = func() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", errors.New("there's no user config folder for the default audit log")
+	}
+	return filepath.Join(dir, server.Name, "audit.log"), nil
+}
+
+// writes reads the write-tool settings, from a profile that turns them on, or else the
+// environment. Any problem leaves the write tools off, with the reason reported by
+// server_status.
+func writes(src source) *tools.Writes {
 	w := &tools.Writes{}
-	v := strings.TrimSpace(getenv("NESSUS_MCP_ENABLE_WRITES"))
+	v := strings.TrimSpace(src.getenv("NESSUS_MCP_ENABLE_WRITES"))
 	if v == "" {
 		return w
 	}
 	enabled, err := strconv.ParseBool(v)
 	if err != nil {
-		w.Err = errors.New("NESSUS_MCP_ENABLE_WRITES must be true or false")
+		w.Err = fmt.Errorf("%s must be true or false", src.writesName("ENABLE_WRITES"))
 		return w
 	}
 	if !enabled {
 		return w
 	}
 	w.Enabled = true
-	allow := strings.TrimSpace(getenv("NESSUS_MCP_ALLOWED_TARGETS"))
+	allow := strings.TrimSpace(src.getenv("NESSUS_MCP_ALLOWED_TARGETS"))
 	if allow == "" {
-		w.Err = errors.New("NESSUS_MCP_ALLOWED_TARGETS must list the targets the write tools may scan")
+		w.Err = fmt.Errorf("%s must list the targets the write tools may scan", src.writesName("ALLOWED_TARGETS"))
 		return w
 	}
 	if w.Allow, err = safety.ParseAllowlist(allow); err != nil {
-		w.Err = fmt.Errorf("NESSUS_MCP_ALLOWED_TARGETS: %w", err)
+		w.Err = fmt.Errorf("%s: %w", src.writesName("ALLOWED_TARGETS"), err)
 		return w
 	}
-	path := strings.TrimSpace(getenv("NESSUS_MCP_AUDIT_LOG"))
+	path := strings.TrimSpace(src.getenv("NESSUS_MCP_AUDIT_LOG"))
 	if path == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			w.Err = errors.New("set NESSUS_MCP_AUDIT_LOG: there's no user config directory for the default audit log")
+		if path, err = defaultAuditLog(); err != nil {
+			w.Err = fmt.Errorf("set %s: %w", src.writesName("AUDIT_LOG"), err)
 			return w
 		}
-		path = filepath.Join(dir, server.Name, "audit.log")
 	}
 	if w.Audit, err = safety.OpenAuditLog(path); err != nil {
 		w.Err = err

@@ -78,7 +78,7 @@ func writeHelp(w io.Writer) {
 		{"NESSUS_MCP_CONFIG", "The config file, instead of the default in your settings folder"},
 		{"NESSUS_MCP_REPORT_DIRS", "The folders the report tools may read .nessus files from"},
 		{"NESSUS_MCP_EXPORT_DIR", "Where scan_export writes files"},
-		{"NESSUS_MCP_ENABLE_WRITES", "true: offer the write tools on Nessus Manager"},
+		{"NESSUS_MCP_ENABLE_WRITES", "true: offer the write tools on Nessus Manager (or setup -allow-writes)"},
 		{"NESSUS_MCP_ALLOWED_TARGETS", "The targets the write tools may scan (required for writes)"},
 		{"NESSUS_MCP_AUDIT_LOG", "Where the write tools record each action"},
 		{"NO_COLOR", "Set to turn off color"},

@@ -19,7 +19,9 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/lanz/nessus-mcp/internal/safety"
 	"github.com/lanz/nessus-mcp/internal/server"
+	"github.com/lanz/nessus-mcp/internal/tools"
 )
 
 // stdin is where setup reads its answers; tests replace it.
@@ -34,12 +36,17 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 	fromEnv := fs.String("from-env", "", "take the settings from PREFIX_URL, PREFIX_ACCESS_KEY, PREFIX_SECRET_KEY, PREFIX_CA_BUNDLE, and PREFIX_INSECURE, instead of asking")
 	makeDefault := fs.Bool("default", false, "make this the default profile, which the server uses when none is named")
 	force := fs.Bool("force", false, "save the profile even when it doesn't connect")
-	setUsage(fs, stderr, "setup [-profile NAME] [-from-env PREFIX] [-default] [-force]",
+	allowWrites := fs.String("allow-writes", "", "turn the write tools on for this profile (Nessus Manager only), limited to these targets: IPs, CIDR blocks, ranges, host names, and *.domain wildcards, comma-separated")
+	noWrites := fs.Bool("no-writes", false, "turn the write tools off for this profile")
+	auditLog := fs.String("audit-log", "", "with -allow-writes: where the write tools record each action (default: audit.log in your settings folder)")
+	setUsage(fs, stderr, "setup [-profile NAME] [-from-env PREFIX] [-allow-writes TARGETS | -no-writes] [-default] [-force]",
 		"save a scanner's settings (its URL, API keys, and certificate) in the config file, readable only by you, "+
 			"after checking that they connect. Then every MCP client can start the server with no settings of its own, "+
 			"from any terminal or app. It asks for the settings, or takes them from the environment with -from-env",
 		"the first profile you save is the default. Settings in the environment (NESSUS_URL and so on) take precedence "+
 			"over the default profile; -profile, or NESSUS_PROFILE, picks a profile whatever the environment says. "+
+			"The write tools are off unless you turn them on, with -allow-writes or when setup asks; running setup "+
+			"again keeps a profile's write settings unless you change them. "+
 			"The config file is "+settingsLocation()+", or the file NESSUS_MCP_CONFIG names")
 	if err := fs.Parse(args); err != nil {
 		return parseExit(err)
@@ -51,6 +58,20 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 	if !profilePattern.MatchString(*profile) {
 		fmt.Fprintln(stderr, "setup: -profile must be lower case letters, digits, hyphens, and underscores")
 		return 2
+	}
+	*allowWrites = strings.TrimSpace(*allowWrites)
+	switch {
+	case *allowWrites != "" && *noWrites:
+		fmt.Fprintln(stderr, "setup: give -allow-writes or -no-writes, not both")
+		return 2
+	case *auditLog != "" && *allowWrites == "":
+		fmt.Fprintln(stderr, "setup: -audit-log goes with -allow-writes")
+		return 2
+	case *allowWrites != "":
+		if _, err := safety.ParseAllowlist(*allowWrites); err != nil {
+			fmt.Fprintln(stderr, "setup: -allow-writes:", err)
+			return 2
+		}
 	}
 	path, err := settingsPath(getenv)
 	if err != nil {
@@ -79,10 +100,27 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 			fmt.Fprintf(stderr, "setup: it asks for the settings, so run it in a terminal; or take them from the environment with -from-env NESSUS\n")
 			return 2
 		}
-		if p, err = askProfile(old, existed, stdout); err != nil {
+		// With -allow-writes or -no-writes, the write tools are settled: don't ask.
+		if p, err = askProfile(old, existed, stdout, *allowWrites == "" && !*noWrites); err != nil {
 			fmt.Fprintln(stderr, "setup:", err)
 			return 1
 		}
+	}
+	if *fromEnv != "" {
+		// Settings from the environment don't include the write tools: keep the
+		// profile's.
+		p.EnableWrites, p.AllowedTargets, p.AuditLog = old.EnableWrites, old.AllowedTargets, old.AuditLog
+	}
+	switch {
+	case *allowWrites != "":
+		p.EnableWrites, p.AllowedTargets, p.AuditLog = true, *allowWrites, old.AuditLog
+		if *auditLog != "" {
+			if p.AuditLog, err = filepath.Abs(*auditLog); err != nil {
+				p.AuditLog = *auditLog
+			}
+		}
+	case *noWrites:
+		p.EnableWrites, p.AllowedTargets, p.AuditLog = false, "", ""
 	}
 
 	// Check the settings before saving them.
@@ -110,6 +148,26 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	if p.Insecure {
 		fmt.Fprintln(stdout, "! TLS certificate verification is off for this profile; a CA certificate file is safer")
+	}
+	if p.EnableWrites {
+		w := writes(source{getenv: func(k string) string {
+			return map[string]string{"NESSUS_MCP_ENABLE_WRITES": "true", "NESSUS_MCP_ALLOWED_TARGETS": p.AllowedTargets,
+				"NESSUS_MCP_AUDIT_LOG": p.AuditLog}[k]
+		}, prefix: "NESSUS", profile: *profile, path: path, profileWrites: true})
+		if w.Err != nil {
+			fmt.Fprintf(stdout, "✗ write tools: %v\n", w.Err)
+			if !*force {
+				fmt.Fprintln(stdout, "Not saved. Fix the write settings and run setup again, or save them anyway with -force.")
+				return 1
+			}
+		} else {
+			fmt.Fprintf(stdout, "✓ write tools: on, limited to %s; audit log %s\n", p.AllowedTargets, w.Audit.Path())
+		}
+		if sc.Caps != nil && sc.Mode() != tools.ModeManager {
+			fmt.Fprintf(stdout, "! the write tools work only on Nessus Manager; this scanner is %s, so they won't be offered\n", sc.Caps.Product)
+		}
+	} else {
+		fmt.Fprintln(stdout, "✓ write tools: off, so the scanner is read-only")
 	}
 
 	if s.Profiles == nil {
@@ -168,9 +226,9 @@ func profileFromEnv(prefix string, getenv func(string) string) (Profile, error) 
 	return p, nil
 }
 
-// askProfile asks for a profile's settings, offering the old ones as defaults when the
-// profile exists.
-func askProfile(old Profile, existed bool, w io.Writer) (Profile, error) {
+// askProfile asks for a profile's settings, and for the write tools' when askWrites is
+// set, offering the old ones as defaults when the profile exists.
+func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile, error) {
 	in := bufio.NewReader(stdin)
 	ask := func(prompt, def string) (string, error) {
 		if def != "" {
@@ -242,22 +300,55 @@ func askProfile(old Profile, existed bool, w io.Writer) (Profile, error) {
 		if abs, err := filepath.Abs(p.CABundle); err == nil {
 			p.CABundle = abs
 		}
+	} else {
+		verify := "Y/n"
+		if old.Insecure {
+			verify = "y/N"
+		}
+		answer, err := ask("Verify the scanner's TLS certificate? Say no only for a lab scanner with a self-signed certificate ("+verify+")", "")
+		if err != nil {
+			return p, err
+		}
+		switch strings.ToLower(answer) {
+		case "n", "no":
+			p.Insecure = true
+		case "":
+			p.Insecure = old.Insecure
+		}
+	}
+	if !askWrites {
 		return p, nil
 	}
-	verify := "Y/n"
-	if old.Insecure {
-		verify = "y/N"
+
+	// The write tools: off unless the answer is yes.
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "The write tools create, launch, pause, resume, and stop scans, on Nessus Manager only.")
+	fmt.Fprintln(w, "They're limited to the targets you list, ask you to confirm each change, and record it in an audit log.")
+	choice := "y/N"
+	if old.EnableWrites {
+		choice = "Y/n"
 	}
-	answer, err := ask("Verify the scanner's TLS certificate? Say no only for a lab scanner with a self-signed certificate ("+verify+")", "")
+	answer, err := ask("Turn on the write tools ("+choice+")", "")
 	if err != nil {
 		return p, err
 	}
 	switch strings.ToLower(answer) {
-	case "n", "no":
-		p.Insecure = true
+	case "y", "yes":
+		p.EnableWrites = true
 	case "":
-		p.Insecure = old.Insecure
+		p.EnableWrites = old.EnableWrites
 	}
+	if !p.EnableWrites {
+		return p, nil
+	}
+	targets, err := ask("Targets they may scan: IPs, CIDR blocks, ranges, host names, and *.domain, comma-separated", old.AllowedTargets)
+	if err != nil {
+		return p, err
+	}
+	if _, err := safety.ParseAllowlist(targets); err != nil {
+		return p, fmt.Errorf("targets: %w", err)
+	}
+	p.AllowedTargets, p.AuditLog = targets, old.AuditLog
 	return p, nil
 }
 

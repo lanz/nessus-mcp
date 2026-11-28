@@ -20,6 +20,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	defaultSettingsPath = func() (string, error) { return filepath.Join(dir, "absent", "config.json"), nil }
+	defaultAuditLog = func() (string, error) { return filepath.Join(dir, "audit", "audit.log"), nil }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
@@ -240,6 +241,91 @@ func TestSetupChecksFirst(t *testing.T) {
 	}
 }
 
+// A profile can turn the write tools on, for the targets it lists; the server and doctor
+// use them, setup keeps them unless told otherwise, and a profile that leaves them off
+// leaves them to the environment.
+func TestProfileWrites(t *testing.T) {
+	fakeExecutable(t, filepath.Join(t.TempDir(), "nessus-mcp"))
+	good := fakeScanner(t, true)
+	path := filepath.Join(t.TempDir(), "config.json")
+	env := map[string]string{
+		"NESSUS_MCP_CONFIG": path,
+		"LAB_URL":           good.URL, "LAB_ACCESS_KEY": "a", "LAB_SECRET_KEY": "b", "LAB_INSECURE": "true",
+	}
+	profileOf := func() Profile {
+		t.Helper()
+		s, err := loadSettings(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Profiles["lab"]
+	}
+	setup := func(args ...string) (int, string, string) {
+		return runCmd(t, env, append([]string{"setup", "-profile", "lab", "-from-env", "LAB"}, args...)...)
+	}
+
+	// Off unless asked for.
+	if code, out, errOut := setup(); code != 0 || profileOf().EnableWrites || !strings.Contains(out, "write tools: off") {
+		t.Fatalf("default: exit %d:\n%s%s", code, out, errOut)
+	}
+	audit := filepath.Join(t.TempDir(), "writes.log")
+	if code, out, errOut := setup("-allow-writes", "192.0.2.0/28", "-audit-log", audit); code != 0 ||
+		!strings.Contains(out, "write tools: on, limited to 192.0.2.0/28; audit log "+audit) {
+		t.Fatalf("-allow-writes: exit %d:\n%s%s", code, out, errOut)
+	}
+	if p := profileOf(); !p.EnableWrites || p.AllowedTargets != "192.0.2.0/28" || p.AuditLog != audit {
+		t.Errorf("saved %+v", p)
+	}
+
+	// The server and doctor use the profile's write settings, with no variables set.
+	clean := map[string]string{"NESSUS_MCP_CONFIG": path}
+	src, err := resolveSource("NESSUS", "", func(k string) string { return clean[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := writes(src); w.Err != nil || !w.Enabled || w.Audit.Path() != audit {
+		t.Errorf("writes from the profile: %+v", w)
+	}
+	_, out, _ := runCmd(t, clean, "doctor")
+	if !strings.Contains(out, "write tools: on (the lab profile), limited to 192.0.2.0/28") {
+		t.Errorf("doctor:\n%s", out)
+	}
+	// The profile's settings win over the environment's.
+	both := map[string]string{"NESSUS_MCP_CONFIG": path, "NESSUS_MCP_ENABLE_WRITES": "true", "NESSUS_MCP_ALLOWED_TARGETS": "0.0.0.0/0"}
+	src, _ = resolveSource("NESSUS", "", func(k string) string { return both[k] })
+	if v := src.getenv("NESSUS_MCP_ALLOWED_TARGETS"); v != "192.0.2.0/28" {
+		t.Errorf("the environment overrode the profile's targets: %q", v)
+	}
+
+	// Running setup again keeps them; -no-writes turns them off.
+	if code, _, errOut := setup(); code != 0 || !profileOf().EnableWrites {
+		t.Errorf("kept: exit %d: %s", code, errOut)
+	}
+	if code, out, errOut := setup("-no-writes"); code != 0 || profileOf() != (Profile{URL: good.URL, AccessKey: "a", SecretKey: "b", Insecure: true}) ||
+		!strings.Contains(out, "write tools: off") {
+		t.Errorf("-no-writes: exit %d: %s %+v", code, errOut, profileOf())
+	}
+	if _, out, _ := runCmd(t, clean, "doctor"); !strings.Contains(out, "write tools: off, so the scanner is read-only; `nessus-mcp setup -profile lab -allow-writes TARGETS`") {
+		t.Errorf("doctor, writes off:\n%s", out)
+	}
+	// A profile without writes leaves them to the environment, as before.
+	src, _ = resolveSource("NESSUS", "", func(k string) string { return both[k] })
+	if w := writes(src); !w.Enabled || w.Err != nil || src.writesName("ALLOWED_TARGETS") != "NESSUS_MCP_ALLOWED_TARGETS" {
+		t.Errorf("writes from the environment: %+v", w)
+	}
+
+	// Mistakes in the command line.
+	for _, args := range [][]string{
+		{"-allow-writes", "192.0.2.0/28", "-no-writes"},
+		{"-audit-log", audit},
+		{"-allow-writes", "192.0.2.0/33"},
+	} {
+		if code, _, _ := setup(args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+}
+
 // Asked in a terminal, setup offers the saved settings as the answers' defaults.
 func TestSetupAsks(t *testing.T) {
 	old, oldIn := stdinIsTerminal, stdin
@@ -249,7 +335,9 @@ func TestSetupAsks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	env := map[string]string{"NESSUS_MCP_CONFIG": path}
 
-	stdin = strings.NewReader(good.URL + "\nreal-access\nreal-secret\n\nn\n")
+	// The answers: URL, keys, no CA file, don't verify, and Enter, which leaves the
+	// write tools off.
+	stdin = strings.NewReader(good.URL + "\nreal-access\nreal-secret\n\nn\n\n")
 	code, out, errOut := runCmd(t, env, "setup")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
@@ -262,14 +350,45 @@ func TestSetupAsks(t *testing.T) {
 		t.Errorf("saved %+v", s)
 	}
 
+	if !strings.Contains(out, "write tools: off") {
+		t.Errorf("no word on the write tools:\n%s", out)
+	}
+
 	// Enter keeps every saved answer.
-	stdin = strings.NewReader("\n\n\n\n\n")
+	stdin = strings.NewReader("\n\n\n\n\n\n")
 	if code, out, errOut := runCmd(t, env, "setup"); code != 0 || !strings.Contains(out, "["+good.URL+"]") ||
 		!strings.Contains(out, "Enter keeps the saved one") {
 		t.Errorf("exit %d:\n%s%s", code, out, errOut)
 	}
 	if s, _ := loadSettings(path); s.Profiles["default"] != want {
 		t.Errorf("after Enter: %+v", s)
+	}
+
+	// Turning the write tools on asks for their targets; Enter then keeps both.
+	stdin = strings.NewReader("\n\n\n\n\ny\n10.0.0.0/24, lab.example.com\n")
+	if code, out, errOut := runCmd(t, env, "setup"); code != 0 || !strings.Contains(out, "write tools: on, limited to 10.0.0.0/24, lab.example.com") {
+		t.Errorf("writes on: exit %d:\n%s%s", code, out, errOut)
+	}
+	withWrites := want
+	withWrites.EnableWrites, withWrites.AllowedTargets = true, "10.0.0.0/24, lab.example.com"
+	if s, _ := loadSettings(path); s.Profiles["default"] != withWrites {
+		t.Errorf("writes on: %+v", s.Profiles["default"])
+	}
+	stdin = strings.NewReader("\n\n\n\n\n\n\n")
+	if code, out, errOut := runCmd(t, env, "setup"); code != 0 || !strings.Contains(out, "Turn on the write tools (Y/n)") ||
+		!strings.Contains(out, "[10.0.0.0/24, lab.example.com]") {
+		t.Errorf("writes kept: exit %d:\n%s%s", code, out, errOut)
+	}
+	if s, _ := loadSettings(path); s.Profiles["default"] != withWrites {
+		t.Errorf("writes kept: %+v", s.Profiles["default"])
+	}
+	// Targets that don't parse aren't saved.
+	stdin = strings.NewReader("\n\n\n\n\ny\n10.0.0.0/33\n")
+	if code, _, errOut := runCmd(t, env, "setup"); code != 1 || !strings.Contains(errOut, "targets") {
+		t.Errorf("bad targets: exit %d: %s", code, errOut)
+	}
+	if s, _ := loadSettings(path); s.Profiles["default"] != withWrites {
+		t.Errorf("bad targets were saved: %+v", s.Profiles["default"])
 	}
 
 	// The answers run out.

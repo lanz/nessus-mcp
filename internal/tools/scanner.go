@@ -205,7 +205,7 @@ func (sc *Scanner) writeReason() string {
 	w := sc.Writes
 	switch {
 	case w == nil || !w.Enabled:
-		return "off (set NESSUS_MCP_ENABLE_WRITES=true, with NESSUS_MCP_ALLOWED_TARGETS, to enable them on Nessus Manager)"
+		return "off (`nessus-mcp setup -allow-writes TARGETS` turns them on for a profile, or NESSUS_MCP_ENABLE_WRITES=true with NESSUS_MCP_ALLOWED_TARGETS; Nessus Manager only)"
 	case w.Err != nil:
 		return w.Err.Error()
 	case sc.Caps != nil && !sc.Caps.IsManager():

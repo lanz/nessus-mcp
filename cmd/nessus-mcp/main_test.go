@@ -79,7 +79,7 @@ func TestWritesConfig(t *testing.T) {
 		{"ok", map[string]string{"NESSUS_MCP_ENABLE_WRITES": "1", "NESSUS_MCP_ALLOWED_TARGETS": "192.0.2.0/28", "NESSUS_MCP_AUDIT_LOG": audit}, true, ""},
 	}
 	for _, c := range cases {
-		w := writes(func(k string) string { return c.env[k] })
+		w := writes(source{getenv: func(k string) string { return c.env[k] }, prefix: "NESSUS"})
 		if w.Enabled != c.enabled {
 			t.Errorf("%s: enabled = %v", c.name, w.Enabled)
 		}

@@ -133,7 +133,24 @@ Prompts appear as slash commands in clients that support them. Each points the m
 ## Write tools (Nessus Manager)
 
 These change the scanner, so they're **off by default** and offered only on Nessus
-Manager:
+Manager. Turn them on for a profile, and limit them to the targets you're allowed to scan:
+
+```bash
+nessus-mcp setup -profile lab -allow-writes "10.20.0.0/16, *.lab.example.com"
+nessus-mcp setup -profile lab -no-writes          # off again
+```
+
+`setup` also asks about them when you run it in a terminal. Every MCP client that uses the
+profile then gets them, with nothing to change in its settings, and `doctor` says whether
+they're on, and for which targets. Without a profile, turn them on with
+`NESSUS_MCP_ENABLE_WRITES` and `NESSUS_MCP_ALLOWED_TARGETS` in the client's settings (see
+[Connecting to a scanner](#connecting-to-a-scanner)).
+
+They stay off unless you choose them because a scan sends real traffic to real hosts:
+it can trip intrusion detection, lock out accounts during a credentialed scan, or
+disrupt fragile devices, and scanning hosts you aren't authorized to scan can be
+illegal. Only you know which targets those are. The scanner tools also return text
+from scanned hosts, which could try to steer an assistant into acting on it.
 
 | Tool | What it does |
 |---|---|
@@ -260,6 +277,12 @@ default. The server takes its scanner settings from one place, never mixing them
 
 So settings a client already passes in its environment keep working, and take
 precedence over the default profile. `doctor` says which one it used.
+
+A profile can also turn on the [write tools](#write-tools-nessus-manager), with
+`setup -allow-writes TARGETS`. A profile that does supplies all of their settings
+(`enable_writes`, `allowed_targets`, and, with `-audit-log PATH`, `audit_log`); one that
+doesn't leaves them to the `NESSUS_MCP_*` variables, as without a profile. Running `setup`
+again keeps a profile's write settings unless you change them.
 
 ### Connecting to a scanner
 

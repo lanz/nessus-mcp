@@ -1,5 +1,9 @@
 # Nessus MCP Server
 
+<p align="center">
+  <img src="docs/images/social-preview.png" alt="A terminal window showing nessus-mcp's help: the Nessus MCP wordmark in yellow, the tagline &quot;Query your Tenable Nessus scanner and .nessus reports from any MCP client&quot;, and what it offers: report tools, scanner reads, Nessus Manager, write tools (off by default), and prompts." width="720">
+</p>
+
 An [MCP](https://modelcontextprotocol.io) server for a local Tenable Nessus scanner
 (Nessus Manager, Professional or Expert) and for `.nessus` report files. It runs on your
 machine, talks only to the scanner you configure, and works with any MCP client and any
@@ -414,6 +418,8 @@ scripts/build-release.sh v0.0.0-dev   # cross-compile every release target into 
 ```
 
 CI runs the same checks on every pull request.
+
+`docs/images/social-preview.png` is the banner at the top of this README and the repository's link preview, which is set by hand under **Settings > Social preview**.
 
 ## License
 

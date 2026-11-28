@@ -8,6 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/lanz/nessus-mcp",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/lanz/nessus-mcp/RELEASE_TAG/docs/images/icon.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
   "version": "0.0.0-dev",
   "packages": [
     {

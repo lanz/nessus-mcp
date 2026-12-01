@@ -64,8 +64,48 @@ func TestAllowlist(t *testing.T) {
 	}
 }
 
+// The allowlist also reads octet ranges, pasted dashes, and spaced ranges, and String
+// says how it read them, in a form it reads back the same.
+func TestAllowlistForms(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"10.1.2/3.200–254", "10.1.2.200-254, 10.1.3.200-254"},
+		{"10.1.2-3.200-254", "10.1.2.200-254, 10.1.3.200-254"},
+		{"192.0.2.10 - 192.0.2.20; 192.0.2.*", "192.0.2.0/24"},
+		{"192.0.2.1 — 20, lab.example.com", "192.0.2.1-20, lab.example.com"},
+		{"10.0.0-1.*", "10.0.0.0/23"},
+		{"192.0.2.0/25, 192.0.2.128/25, 198.51.100.10-198.51.100.20, 203.0.113.5, 2001:db8::/64, 2001:db8:1::1-2001:db8:1::9, LAB01.example.com, *.lab.example.net",
+			"192.0.2.0/24, 198.51.100.10-20, 203.0.113.5, 2001:db8::/64, 2001:db8:1::1-2001:db8:1::9, lab01.example.com, *.lab.example.net"},
+	} {
+		a, err := ParseAllowlist(c.in)
+		if err != nil {
+			t.Errorf("%q: %v", c.in, err)
+			continue
+		}
+		if got := a.String(); got != c.want {
+			t.Errorf("%q read as %q, want %q", c.in, got, c.want)
+		}
+		if again, err := ParseAllowlist(a.String()); err != nil || again.String() != a.String() {
+			t.Errorf("%q doesn't read back: %v, %v", a.String(), again, err)
+		}
+	}
+	a, _ := ParseAllowlist("10.1.2/3.200-254")
+	for target, want := range map[string]bool{
+		"10.1.2.200": true, "10.1.3.254": true, "10.1.3.200-10.1.3.210": true,
+		"10.1.2.199": false, "10.1.4.200": false, "10.1.2.200-10.1.3.200": false,
+	} {
+		if got := a.Check(target) == nil; got != want {
+			t.Errorf("%s: allowed %v, want %v", target, got, want)
+		}
+	}
+	// Scan targets aren't read in the allowlist's extra forms.
+	if err := a.Check("10.1.2/3.200"); err == nil {
+		t.Error("an octet list as a scan target was allowed")
+	}
+}
+
 func TestAllowlistParseErrors(t *testing.T) {
-	for _, s := range []string{"", " , ", "192.0.2.0/33", "192.0.2.300", "*.", "*.-bad", "bad_host!", "192.0.2.5-192.0.2.1"} {
+	for _, s := range []string{"", " , ", "192.0.2.0/33", "192.0.2.300", "*.", "*.-bad", "bad_host!", "192.0.2.5-192.0.2.1",
+		"192.0.2.5/6.1", "192.0.2.20-10", "192.0.2.256-300", "*", "10.*.*.*", "192.0.2.0/24/25"} {
 		if _, err := ParseAllowlist(s); err == nil {
 			t.Errorf("%q parsed", s)
 		}

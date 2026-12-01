@@ -77,19 +77,23 @@ func doctor(ctx context.Context, args []string, getenv func(string) string, stdo
 		if sc.Client != nil || sc.ConfigErr != nil {
 			ok("settings: %s", src.describe())
 		}
+		if src.shadowed != "" {
+			warn("%s_URL is set, so the %s profile in %s isn't used; an MCP client whose settings set the %s_ "+
+				"variables doesn't use it either: remove them to use the profile", src.prefix, src.shadowed, src.shadowedPath, src.prefix)
+		}
 		checkSettingsFile(src, warn)
 		checkScanner(sc, src, ok, warn, bad)
 	}
 
 	// The report and export folders.
-	reportDirs := filepath.SplitList(getenv("NESSUS_MCP_REPORT_DIRS"))
+	reportDirs := filepath.SplitList(src.getenv("NESSUS_MCP_REPORT_DIRS"))
 	checkReportDirs(reportDirs, ok, warn, bad)
-	sc.ExportDir, sc.ExportErr = tools.ExportDir(getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
+	sc.ExportDir, sc.ExportErr = tools.ExportDir(src.getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
 	switch {
 	case sc.ExportErr != nil:
 		bad("export folder: %v", sc.ExportErr)
 	case sc.ExportDir == "":
-		warn("no export folder, so scan_export is off: set NESSUS_MCP_EXPORT_DIR or NESSUS_MCP_REPORT_DIRS")
+		warn("no export folder, so scan_export is off: `%s setup` saves one in a profile, or set NESSUS_MCP_EXPORT_DIR or NESSUS_MCP_REPORT_DIRS", server.Name)
 	default:
 		if err := writable(sc.ExportDir); err != nil {
 			bad("export folder %s isn't writable: %v", sc.ExportDir, err)
@@ -192,7 +196,7 @@ func checkReportDirs(dirs []string, ok, warn, bad func(string, ...any)) {
 		}
 	}
 	if len(set) == 0 {
-		warn("NESSUS_MCP_REPORT_DIRS isn't set, so the report tools may read any .nessus file; set it to limit them")
+		warn("no report folders, so the report tools may read any .nessus file: `%s setup` saves them in a profile, or set NESSUS_MCP_REPORT_DIRS", server.Name)
 		return
 	}
 	for _, d := range set {

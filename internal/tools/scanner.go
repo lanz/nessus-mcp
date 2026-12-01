@@ -189,7 +189,7 @@ func (sc *Scanner) groups() []toolGroup {
 	case sc.ExportErr != nil:
 		export.Reason = sc.ExportErr.Error()
 	case sc.ExportDir == "":
-		export.Reason = "no export directory is configured (set NESSUS_MCP_EXPORT_DIR, or NESSUS_MCP_REPORT_DIRS)"
+		export.Reason = "no export directory is configured (`nessus-mcp setup` saves one in a profile, or set NESSUS_MCP_EXPORT_DIR or NESSUS_MCP_REPORT_DIRS)"
 	default:
 		export.Available, export.Reason = true, "exports are written to "+sc.ExportDir
 	}

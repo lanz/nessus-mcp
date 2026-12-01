@@ -156,17 +156,18 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 	if byHand {
 		logs = io.Discard
 	}
-	reportDirs := filepath.SplitList(getenv("NESSUS_MCP_REPORT_DIRS"))
 	src, err := resolveSource(*prefix, *profile, getenv)
 	if err != nil {
 		// The report tools still work; server_status says why the scanner's missing.
 		fmt.Fprintln(stderr, server.Name+":", err)
 	}
+	// A profile can set the folders; src answers from the environment otherwise.
+	reportDirs := filepath.SplitList(src.getenv("NESSUS_MCP_REPORT_DIRS"))
 	scanner := connect(ctx, src, logs)
 	if err != nil {
 		scanner.ConfigErr = err
 	}
-	scanner.ExportDir, scanner.ExportErr = tools.ExportDir(getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
+	scanner.ExportDir, scanner.ExportErr = tools.ExportDir(src.getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
 	if scanner.ExportErr != nil {
 		fmt.Fprintln(stderr, server.Name+":", scanner.ExportErr)
 	}
@@ -224,7 +225,7 @@ func connect(ctx context.Context, src source, stderr io.Writer) *tools.Scanner {
 		if src.profile != "" {
 			where = "the " + src.profile + " profile"
 		}
-		sc.ConfigErr = fmt.Errorf("scanner configuration (%s): %w", where, err)
+		sc.ConfigErr = fmt.Errorf("scanner configuration (%s): %w%s", where, err, src.shadowHint())
 		fmt.Fprintf(stderr, "%s: %v\n", server.Name, sc.ConfigErr)
 		return sc
 	}
@@ -239,6 +240,9 @@ func connect(ctx context.Context, src source, stderr io.Writer) *tools.Scanner {
 		sc.DetectErr = fmt.Errorf("%w. Check %s and %s", sc.DetectErr, src.name("ACCESS_KEY"), src.name("SECRET_KEY"))
 	}
 	if sc.DetectErr != nil {
+		if hint := src.shadowHint(); hint != "" {
+			sc.DetectErr = fmt.Errorf("%w%s", sc.DetectErr, hint)
+		}
 		fmt.Fprintf(stderr, "%s: scanner %s: %v\n", server.Name, client.Host(), sc.DetectErr)
 		return sc
 	}

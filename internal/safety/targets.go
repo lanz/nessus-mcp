@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -25,12 +26,21 @@ type Allowlist struct {
 
 type span struct{ lo, hi netip.Addr }
 
-// ParseAllowlist reads a comma- or whitespace-separated list of IP addresses, CIDR
-// blocks, address ranges (192.0.2.1-192.0.2.20 or 192.0.2.1-20), host names and
-// wildcard domains (*.lab.example.com).
+// maxAllowOctets bounds how many ranges one octet-range entry may stand for, such as
+// 10.0-255.0-255.1-20; a larger set is better written as CIDR blocks.
+const maxAllowOctets = 4096
+
+// ParseAllowlist reads a comma-, semicolon-, or whitespace-separated list of IP
+// addresses, CIDR blocks, address ranges (192.0.2.1-192.0.2.20 or 192.0.2.1-20), IPv4
+// octet ranges (192.0.2-3.1-20, 192.0.2/3.1-20, or 192.0.2.*), host names, and wildcard
+// domains (*.lab.example.com). Dashes typed or pasted as en or em dashes count as
+// hyphens, and spaces around a range's hyphen are ignored.
+//
+// The octet forms are for the allowlist only: a scan's own targets are checked in the
+// forms Nessus accepts.
 func ParseAllowlist(s string) (*Allowlist, error) {
 	a := &Allowlist{}
-	for _, entry := range split(s) {
+	for _, entry := range split(normalizeList(s)) {
 		if strings.HasPrefix(entry, "*.") {
 			domain := strings.ToLower(entry[1:])
 			if !validHost(domain[1:]) {
@@ -39,14 +49,23 @@ func ParseAllowlist(s string) (*Allowlist, error) {
 			a.suffixes = append(a.suffixes, domain)
 			continue
 		}
-		if sp, ok, err := addrSpan(entry); err != nil {
-			return nil, fmt.Errorf("allowlist entry %q: %w", entry, err)
-		} else if ok {
+		sp, ok, err := addrSpan(entry)
+		if ok {
 			a.spans = append(a.spans, sp)
 			continue
 		}
+		if spans, octetOK, octetErr := allowOctets(entry); octetOK {
+			if octetErr != nil {
+				return nil, fmt.Errorf("allowlist entry %q: %w", entry, octetErr)
+			}
+			a.spans = append(a.spans, spans...)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("allowlist entry %q: %w; %s", entry, err, formats)
+		}
 		if !validHost(entry) {
-			return nil, fmt.Errorf("allowlist entry %q isn't an IP address, CIDR block, range or host name", entry)
+			return nil, fmt.Errorf("allowlist entry %q isn't an IP address, CIDR block, range, or host name; %s", entry, formats)
 		}
 		a.hosts = append(a.hosts, strings.ToLower(entry))
 	}
@@ -56,6 +75,164 @@ func ParseAllowlist(s string) (*Allowlist, error) {
 	a.spans = merge(a.spans)
 	return a, nil
 }
+
+// formats lists the allowlist's forms, for errors.
+const formats = "use forms such as 192.0.2.0/24, 192.0.2.1-192.0.2.20, 192.0.2.1-20, 192.0.2-3.1-20, 192.0.2.*, " +
+	"scanner.example.com, or *.lab.example.com"
+
+// normalizeList turns the dashes word processors and chat apps substitute for hyphens
+// into hyphens, semicolons into commas, and "a - b" into "a-b", so a pasted list reads as
+// typed.
+func normalizeList(s string) string {
+	s = strings.NewReplacer("‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "−", "-",
+		";", ",").Replace(s)
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '-' {
+			// Drop the spaces on both sides of the hyphen.
+			trimmed := strings.TrimRight(b.String(), " \t")
+			b.Reset()
+			b.WriteString(trimmed)
+			b.WriteByte('-')
+			for i+1 < len(s) && (s[i+1] == ' ' || s[i+1] == '\t') {
+				i++
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// allowOctets parses an IPv4 address whose octets may be ranges (2-3), lists of
+// alternatives (2/3, in the first three octets only, since a slash in the last is a CIDR
+// block), or * for any. ok is false when s isn't in that form at all.
+func allowOctets(s string) (spans []span, ok bool, err error) {
+	parts := strings.Split(s, ".")
+	if len(parts) != 4 || strings.Trim(s, "0123456789.-/*") != "" || !strings.ContainsAny(s, "-/*") {
+		return nil, false, nil
+	}
+	var octets [4][][2]int
+	for i, part := range parts {
+		alternatives := []string{part}
+		if i < 3 {
+			alternatives = strings.Split(part, "/")
+		} else if strings.Contains(part, "/") {
+			return nil, false, nil
+		}
+		for _, alt := range alternatives {
+			lo, hi, err := octetRange(alt)
+			if err != nil {
+				return nil, true, fmt.Errorf("octet %q: %w", part, err)
+			}
+			octets[i] = append(octets[i], [2]int{lo, hi})
+		}
+	}
+	// One span for each combination of the first three octets, across the last.
+	count := 1
+	for i := range 3 {
+		n := 0
+		for _, r := range octets[i] {
+			n += r[1] - r[0] + 1
+		}
+		count *= n
+		if count*len(octets[3]) > maxAllowOctets {
+			return nil, true, errors.New("too many addresses for one entry; use CIDR blocks")
+		}
+	}
+	var walk func(i int, prefix [4]byte)
+	walk = func(i int, prefix [4]byte) {
+		if i == 3 {
+			for _, r := range octets[3] {
+				lo, hi := prefix, prefix
+				lo[3], hi[3] = byte(r[0]), byte(r[1])
+				spans = append(spans, span{netip.AddrFrom4(lo), netip.AddrFrom4(hi)})
+			}
+			return
+		}
+		for _, r := range octets[i] {
+			for v := r[0]; v <= r[1]; v++ {
+				prefix[i] = byte(v)
+				walk(i+1, prefix)
+			}
+		}
+	}
+	walk(0, [4]byte{})
+	return spans, true, nil
+}
+
+// octetRange parses one octet: a number, lo-hi, or *.
+func octetRange(s string) (int, int, error) {
+	if s == "*" {
+		return 0, 255, nil
+	}
+	num := func(v string) (int, error) {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 255 || strconv.Itoa(n) != v {
+			return 0, fmt.Errorf("%q isn't a number from 0 to 255", v)
+		}
+		return n, nil
+	}
+	loText, hiText, isRange := strings.Cut(s, "-")
+	lo, err := num(loText)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !isRange {
+		return lo, lo, nil
+	}
+	hi, err := num(hiText)
+	if err != nil {
+		return 0, 0, err
+	}
+	if hi < lo {
+		return 0, 0, fmt.Errorf("the range %s ends before it starts", s)
+	}
+	return lo, hi, nil
+}
+
+// String lists the allowlist as it was read: merged address ranges, written as a CIDR
+// block or a single address where they are one, then host names, then wildcard domains.
+// ParseAllowlist reads it back as the same allowlist.
+func (a *Allowlist) String() string {
+	if a == nil {
+		return ""
+	}
+	var out []string
+	for _, s := range a.spans {
+		switch {
+		case s.lo == s.hi:
+			out = append(out, s.lo.String())
+		case isPrefix(s):
+			out = append(out, netip.PrefixFrom(s.lo, prefixBits(s)).String())
+		case s.lo.Is4() && sameFirstThree(s.lo.As4(), s.hi.As4()):
+			// The short form: 192.0.2.1-20.
+			out = append(out, fmt.Sprintf("%s-%d", s.lo, s.hi.As4()[3]))
+		default:
+			out = append(out, s.lo.String()+"-"+s.hi.String())
+		}
+	}
+	out = append(out, a.hosts...)
+	for _, suffix := range a.suffixes {
+		out = append(out, "*"+suffix)
+	}
+	return strings.Join(out, ", ")
+}
+
+// prefixBits is the length of the CIDR block that starts at s.lo and is as large as s,
+// if s is one.
+func prefixBits(s span) int {
+	for bits := 0; bits <= s.lo.BitLen(); bits++ {
+		if p := netip.PrefixFrom(s.lo, bits); p.Masked().Addr() == s.lo && lastAddr(p) == s.hi {
+			return bits
+		}
+	}
+	return -1
+}
+
+func isPrefix(s span) bool { return prefixBits(s) >= 0 }
+
+func sameFirstThree(a, b [4]byte) bool { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] }
 
 // Empty reports whether the allowlist permits nothing.
 func (a *Allowlist) Empty() bool {

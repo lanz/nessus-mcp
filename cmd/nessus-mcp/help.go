@@ -120,6 +120,7 @@ func launchScreen(w io.Writer, sc *tools.Scanner, src source) {
 		"stdout. It's running now, waiting for one. Press Ctrl+C to stop.")
 	fmt.Fprintln(w)
 	writeRows(w, s, []helpRow{
+		{server.Name + " setup", "Save a scanner's settings, for every MCP client to use"},
 		{server.Name + " config", "Settings for your MCP client"},
 		{server.Name + " doctor", "Check the scanner settings and connection"},
 		{server.Name + " help", "Every command"},

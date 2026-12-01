@@ -107,13 +107,15 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 		}
 	}
 	if *fromEnv != "" {
-		// Settings from the environment don't include the write tools: keep the
-		// profile's.
+		// Settings from the environment don't include the write tools or the folders:
+		// keep the profile's.
 		p.EnableWrites, p.AllowedTargets, p.AuditLog = old.EnableWrites, old.AllowedTargets, old.AuditLog
+		p.ReportDirs, p.ExportDir = old.ReportDirs, old.ExportDir
 	}
 	switch {
 	case *allowWrites != "":
-		p.EnableWrites, p.AllowedTargets, p.AuditLog = true, *allowWrites, old.AuditLog
+		allow, _ := safety.ParseAllowlist(*allowWrites) // checked above
+		p.EnableWrites, p.AllowedTargets, p.AuditLog = true, allow.String(), old.AuditLog
 		if *auditLog != "" {
 			if p.AuditLog, err = filepath.Abs(*auditLog); err != nil {
 				p.AuditLog = *auditLog
@@ -129,6 +131,8 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 		"NESSUS_CA_BUNDLE": p.CABundle, "NESSUS_INSECURE": strconv.FormatBool(p.Insecure),
 	}
 	src := source{getenv: func(k string) string { return values[k] }, prefix: "NESSUS", profile: *profile, path: path}
+	st := styleFor(stdout)
+	pass, warn, fail := st.pass("✓"), st.bold("!"), st.fail("✗")
 	fmt.Fprintf(stdout, "Checking %s ...\n", p.URL)
 	sc := connect(ctx, src, io.Discard)
 	switch {
@@ -138,16 +142,34 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 		err = sc.DetectErr
 	}
 	if err != nil {
-		fmt.Fprintf(stdout, "✗ %v\n", err)
+		fmt.Fprintf(stdout, "%s %v\n", fail, err)
 		if !*force {
 			fmt.Fprintln(stdout, "Not saved. Fix the settings and run setup again, or save them anyway with -force.")
 			return 1
 		}
 	} else {
-		fmt.Fprintf(stdout, "✓ connected: %s %s, as %s (%s)\n", sc.Caps.Product, sc.Caps.Version, sc.Caps.User, sc.Caps.Role)
+		fmt.Fprintf(stdout, "%s connected: %s %s, as %s (%s)\n", pass, sc.Caps.Product, sc.Caps.Version, sc.Caps.User, sc.Caps.Role)
 	}
 	if p.Insecure {
-		fmt.Fprintln(stdout, "! TLS certificate verification is off for this profile; a CA certificate file is safer")
+		fmt.Fprintln(stdout, warn, "TLS certificate verification is off for this profile; a CA certificate file is safer")
+	}
+	reportDirs := filepath.SplitList(p.ReportDirs)
+	if p.ReportDirs != "" {
+		fmt.Fprintf(stdout, "%s report folders: %s\n", pass, strings.Join(reportDirs, ", "))
+	} else {
+		fmt.Fprintln(stdout, warn, "no report folders, so the report tools may read any .nessus file")
+	}
+	switch dir, err := tools.ExportDir(p.ExportDir, reportDirs); {
+	case err != nil:
+		fmt.Fprintf(stdout, "%s export folder: %v\n", fail, err)
+		if !*force {
+			fmt.Fprintln(stdout, "Not saved. Fix the export folder and run setup again, or save it anyway with -force.")
+			return 1
+		}
+	case dir == "":
+		fmt.Fprintln(stdout, warn, "no export folder, so scan_export is off")
+	default:
+		fmt.Fprintf(stdout, "%s export folder: %s\n", pass, dir)
 	}
 	if p.EnableWrites {
 		w := writes(source{getenv: func(k string) string {
@@ -155,19 +177,19 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 				"NESSUS_MCP_AUDIT_LOG": p.AuditLog}[k]
 		}, prefix: "NESSUS", profile: *profile, path: path, profileWrites: true})
 		if w.Err != nil {
-			fmt.Fprintf(stdout, "✗ write tools: %v\n", w.Err)
+			fmt.Fprintf(stdout, "%s write tools: %v\n", fail, w.Err)
 			if !*force {
 				fmt.Fprintln(stdout, "Not saved. Fix the write settings and run setup again, or save them anyway with -force.")
 				return 1
 			}
 		} else {
-			fmt.Fprintf(stdout, "✓ write tools: on, limited to %s; audit log %s\n", p.AllowedTargets, w.Audit.Path())
+			fmt.Fprintf(stdout, "%s write tools: on, limited to %s; audit log %s\n", pass, w.Allow, w.Audit.Path())
 		}
 		if sc.Caps != nil && sc.Mode() != tools.ModeManager {
-			fmt.Fprintf(stdout, "! the write tools work only on Nessus Manager; this scanner is %s, so they won't be offered\n", sc.Caps.Product)
+			fmt.Fprintf(stdout, "%s the write tools work only on Nessus Manager; this scanner is %s, so they won't be offered\n", warn, sc.Caps.Product)
 		}
 	} else {
-		fmt.Fprintln(stdout, "✓ write tools: off, so the scanner is read-only")
+		fmt.Fprintln(stdout, pass, "write tools: off, so the scanner is read-only")
 	}
 
 	if s.Profiles == nil {
@@ -230,6 +252,7 @@ func profileFromEnv(prefix string, getenv func(string) string) (Profile, error) 
 // set, offering the old ones as defaults when the profile exists.
 func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile, error) {
 	in := bufio.NewReader(stdin)
+	s := styleFor(w)
 	ask := func(prompt, def string) (string, error) {
 		if def != "" {
 			prompt += " [" + def + "]"
@@ -244,6 +267,18 @@ func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile
 		}
 		return def, nil
 	}
+	// askOptional asks for a setting that may be empty: Enter keeps the saved one, and
+	// "-" clears it.
+	askOptional := func(prompt, def string) (string, error) {
+		if def != "" {
+			prompt += ", or - for none"
+		}
+		v, err := ask(prompt, def)
+		if v == "-" {
+			v = ""
+		}
+		return v, err
+	}
 	secret := func(prompt string, keep bool) (string, error) {
 		if keep {
 			prompt += " [Enter keeps the saved one]"
@@ -251,12 +286,12 @@ func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile
 		var v string
 		if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 			fmt.Fprint(w, prompt+": ")
-			b, err := term.ReadPassword(int(f.Fd()))
+			line, err := readMasked(f, w)
 			fmt.Fprintln(w)
 			if err != nil {
 				return "", err
 			}
-			v = strings.TrimSpace(string(b))
+			v = strings.TrimSpace(line)
 		} else {
 			var err error
 			if v, err = ask(prompt, ""); err != nil {
@@ -267,7 +302,7 @@ func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile
 	}
 
 	fmt.Fprintln(w, "The scanner's API keys are in the Nessus UI, under Settings > My Account > API Keys.")
-	fmt.Fprintln(w, "They're saved in a file only you can read, and never printed.")
+	fmt.Fprintln(w, "They're saved in a file only you can read, and never printed: each character shows as *.")
 	fmt.Fprintln(w)
 	def := defaultScannerURL
 	if existed && old.URL != "" {
@@ -293,7 +328,7 @@ func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile
 	if p.AccessKey == "" || p.SecretKey == "" {
 		return p, errors.New("both API keys are needed")
 	}
-	if p.CABundle, err = ask("CA certificate file (PEM) to trust, or Enter for the system's", old.CABundle); err != nil {
+	if p.CABundle, err = askOptional("CA certificate file (PEM) to trust, or Enter for the system's", old.CABundle); err != nil {
 		return p, err
 	}
 	if p.CABundle != "" {
@@ -315,6 +350,9 @@ func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile
 		case "":
 			p.Insecure = old.Insecure
 		}
+	}
+	if p.ReportDirs, p.ExportDir, err = askFolders(w, ask, askOptional, old); err != nil {
+		return p, err
 	}
 	if !askWrites {
 		return p, nil
@@ -341,15 +379,111 @@ func askProfile(old Profile, existed bool, w io.Writer, askWrites bool) (Profile
 	if !p.EnableWrites {
 		return p, nil
 	}
-	targets, err := ask("Targets they may scan: IPs, CIDR blocks, ranges, host names, and *.domain, comma-separated", old.AllowedTargets)
+	fmt.Fprintln(w, "List the targets as IPs, CIDR blocks, ranges, or host names, comma-separated; for example")
+	fmt.Fprintln(w, "192.0.2.0/24, 192.0.2.1-192.0.2.20, 192.0.2.1-20, 192.0.2-3.1-20, scanner.example.com, or *.lab.example.com.")
+	for {
+		targets, err := ask("Targets they may scan", old.AllowedTargets)
+		if err != nil {
+			return p, err
+		}
+		allow, err := safety.ParseAllowlist(targets)
+		if err != nil {
+			fmt.Fprintf(w, "%s %v\n", s.fail("✗"), err)
+			continue
+		}
+		// Save them as they were read, and say how when that isn't as typed, so a range
+		// that means something else is caught now.
+		if read := allow.String(); read != targets {
+			fmt.Fprintf(w, "  Read as: %s\n", read)
+		}
+		p.AllowedTargets, p.AuditLog = allow.String(), old.AuditLog
+		return p, nil
+	}
+}
+
+// askFolders asks for the report folders and the export folder, asking again until
+// each is a folder, and offering to create a missing one.
+func askFolders(w io.Writer, ask, askOptional func(string, string) (string, error), old Profile) (string, string, error) {
+	s := styleFor(w)
+	sep := string(os.PathListSeparator)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "The report tools read .nessus files. Limit them to the folders you keep reports in,")
+	fmt.Fprintln(w, "so they can't read .nessus files anywhere else. scan_export saves scans in one of them.")
+	var reportDirs string
+	for {
+		answer, err := askOptional("Report folders, separated by "+sep+", or Enter for any folder", old.ReportDirs)
+		if err != nil {
+			return "", "", err
+		}
+		var dirs []string
+		var bad error
+		for _, d := range filepath.SplitList(answer) {
+			if d = strings.TrimSpace(d); d == "" {
+				continue
+			}
+			if d, bad = existingFolder(w, ask, d); bad != nil {
+				break
+			}
+			dirs = append(dirs, d)
+		}
+		if bad != nil {
+			fmt.Fprintf(w, "%s %v\n", s.fail("✗"), bad)
+			continue
+		}
+		reportDirs = strings.Join(dirs, sep)
+		break
+	}
+	prompt := "Export folder for scan_export, or Enter for the first report folder"
+	if reportDirs == "" {
+		prompt = "Export folder for scan_export, or Enter for none, which turns scan_export off"
+	}
+	for {
+		answer, err := askOptional(prompt, old.ExportDir)
+		if err != nil {
+			return "", "", err
+		}
+		if answer == "" {
+			return reportDirs, "", nil
+		}
+		dir, err := existingFolder(w, ask, answer)
+		if err == nil {
+			_, err = tools.ExportDir(dir, filepath.SplitList(reportDirs))
+		}
+		if err != nil {
+			fmt.Fprintf(w, "%s %v\n", s.fail("✗"), err)
+			continue
+		}
+		return reportDirs, dir, nil
+	}
+}
+
+// existingFolder returns a folder's absolute path, offering to create it when it doesn't
+// exist.
+func existingFolder(w io.Writer, ask func(string, string) (string, error), dir string) (string, error) {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && !info.IsDir():
+		return "", fmt.Errorf("%s isn't a folder", dir)
+	case err == nil:
+		return dir, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return "", err
+	}
+	answer, err := ask(dir+" doesn't exist. Create it (Y/n)", "")
 	if err != nil {
-		return p, err
+		return "", err
 	}
-	if _, err := safety.ParseAllowlist(targets); err != nil {
-		return p, fmt.Errorf("targets: %w", err)
+	if a := strings.ToLower(answer); a != "" && a != "y" && a != "yes" {
+		return "", fmt.Errorf("%s doesn't exist", dir)
 	}
-	p.AllowedTargets, p.AuditLog = targets, old.AuditLog
-	return p, nil
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	fmt.Fprintf(w, "  Created %s\n", dir)
+	return dir, nil
 }
 
 // settingsLocation describes the default config file's location, for help.

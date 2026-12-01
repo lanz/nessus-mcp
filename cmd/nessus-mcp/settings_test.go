@@ -5,7 +5,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -370,9 +372,9 @@ func TestSetupAsks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	env := map[string]string{"NESSUS_MCP_CONFIG": path}
 
-	// The answers: URL, keys, no CA file, don't verify, and Enter, which leaves the
-	// write tools off.
-	stdin = strings.NewReader(good.URL + "\nreal-access\nreal-secret\n\nn\n\n")
+	// The answers: URL, keys, no CA file, don't verify, no report or export folders, and
+	// Enter, which leaves the write tools off.
+	stdin = strings.NewReader(good.URL + "\nreal-access\nreal-secret\n\nn\n\n\n\n")
 	code, out, errOut := runCmd(t, env, "setup")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
@@ -390,7 +392,7 @@ func TestSetupAsks(t *testing.T) {
 	}
 
 	// Enter keeps every saved answer.
-	stdin = strings.NewReader("\n\n\n\n\n\n")
+	stdin = strings.NewReader("\n\n\n\n\n\n\n\n")
 	if code, out, errOut := runCmd(t, env, "setup"); code != 0 || !strings.Contains(out, "["+good.URL+"]") ||
 		!strings.Contains(out, "Enter keeps the saved one") {
 		t.Errorf("exit %d:\n%s%s", code, out, errOut)
@@ -400,7 +402,7 @@ func TestSetupAsks(t *testing.T) {
 	}
 
 	// Turning the write tools on asks for their targets; Enter then keeps both.
-	stdin = strings.NewReader("\n\n\n\n\ny\n10.0.0.0/24, lab.example.com\n")
+	stdin = strings.NewReader("\n\n\n\n\n\n\ny\n10.0.0.0/24, lab.example.com\n")
 	if code, out, errOut := runCmd(t, env, "setup"); code != 0 || !strings.Contains(out, "write tools: on, limited to 10.0.0.0/24, lab.example.com") {
 		t.Errorf("writes on: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -409,7 +411,7 @@ func TestSetupAsks(t *testing.T) {
 	if s, _ := loadSettings(path); s.Profiles["default"] != withWrites {
 		t.Errorf("writes on: %+v", s.Profiles["default"])
 	}
-	stdin = strings.NewReader("\n\n\n\n\n\n\n")
+	stdin = strings.NewReader("\n\n\n\n\n\n\n\n\n")
 	if code, out, errOut := runCmd(t, env, "setup"); code != 0 || !strings.Contains(out, "Turn on the write tools (Y/n)") ||
 		!strings.Contains(out, "[10.0.0.0/24, lab.example.com]") {
 		t.Errorf("writes kept: exit %d:\n%s%s", code, out, errOut)
@@ -417,13 +419,22 @@ func TestSetupAsks(t *testing.T) {
 	if s, _ := loadSettings(path); s.Profiles["default"] != withWrites {
 		t.Errorf("writes kept: %+v", s.Profiles["default"])
 	}
-	// Targets that don't parse aren't saved.
-	stdin = strings.NewReader("\n\n\n\n\ny\n10.0.0.0/33\n")
-	if code, _, errOut := runCmd(t, env, "setup"); code != 1 || !strings.Contains(errOut, "targets") {
-		t.Errorf("bad targets: exit %d: %s", code, errOut)
+	// Targets that don't parse are asked for again; ones in another form are saved as
+	// they were read, which setup shows.
+	stdin = strings.NewReader("\n\n\n\n\n\n\ny\n10.0.0.0/33\n10.1.2/3.200\u2013254\n")
+	code, out, errOut = runCmd(t, env, "setup")
+	if code != 0 || !strings.Contains(out, `✗ allowlist entry "10.0.0.0/33"`) ||
+		!strings.Contains(out, "Read as: 10.1.2.200-254, 10.1.3.200-254") ||
+		!strings.Contains(out, "write tools: on, limited to 10.1.2.200-254, 10.1.3.200-254") {
+		t.Errorf("bad, then octet targets: exit %d:\n%s%s", code, out, errOut)
 	}
-	if s, _ := loadSettings(path); s.Profiles["default"] != withWrites {
-		t.Errorf("bad targets were saved: %+v", s.Profiles["default"])
+	if s, _ := loadSettings(path); s.Profiles["default"].AllowedTargets != "10.1.2.200-254, 10.1.3.200-254" {
+		t.Errorf("octet targets: %+v", s.Profiles["default"])
+	}
+	// The answers run out while asking again.
+	stdin = strings.NewReader("\n\n\n\n\n\n\ny\n10.0.0.0/33\n")
+	if code, _, errOut := runCmd(t, env, "setup"); code != 1 || !strings.Contains(errOut, "no answer") {
+		t.Errorf("bad targets, then nothing: exit %d: %s", code, errOut)
 	}
 
 	// The answers run out.
@@ -431,6 +442,90 @@ func TestSetupAsks(t *testing.T) {
 	if code, _, errOut := runCmd(t, map[string]string{"NESSUS_MCP_CONFIG": filepath.Join(t.TempDir(), "c.json")}, "setup"); code != 1 ||
 		!strings.Contains(errOut, "no answer") {
 		t.Errorf("no answers: exit %d: %s", code, errOut)
+	}
+}
+
+// Setup asks for the report and export folders, asks again for one that isn't a
+// folder or isn't inside a report folder, creates a missing one when told to, and saves
+// them in the profile, which the server and doctor then use.
+func TestSetupFolders(t *testing.T) {
+	old, oldIn := stdinIsTerminal, stdin
+	stdinIsTerminal = func() bool { return true }
+	t.Cleanup(func() { stdinIsTerminal, stdin = old, oldIn })
+	fakeExecutable(t, filepath.Join(t.TempDir(), "nessus-mcp"))
+	good := fakeScanner(t, true)
+	path := filepath.Join(t.TempDir(), "config.json")
+	env := map[string]string{"NESSUS_MCP_CONFIG": path}
+	reports := filepath.Join(t.TempDir(), "reports")
+	file := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	exports := filepath.Join(reports, "exports")
+
+	// A file, then a missing folder that setup creates; then an export folder outside
+	// the reports, then a missing one inside them; then no write tools.
+	stdin = strings.NewReader(good.URL + "\na\nb\n\nn\n" + file + "\n" + reports + "\ny\n" +
+		outside + "\n" + exports + "\n\n\n")
+	code, out, errOut := runCmd(t, env, "setup")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	for _, want := range []string{"isn't a folder", "Created " + reports, "inside", "Created " + exports,
+		"✓ report folders: " + reports, "✓ export folder: " + exports} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	s, _ := loadSettings(path)
+	if p := s.Profiles["default"]; p.ReportDirs != reports || p.ExportDir != exports {
+		t.Errorf("saved %+v", p)
+	}
+	_, out, _ = runCmd(t, env, "doctor")
+	if !strings.Contains(out, "✓ report folder: "+reports) || !strings.Contains(out, "✓ export folder: "+exports) {
+		t.Errorf("doctor:\n%s", out)
+	}
+	// The profile's folders win over the environment's, as its other settings do.
+	both := map[string]string{"NESSUS_MCP_CONFIG": path, "NESSUS_MCP_REPORT_DIRS": outside}
+	if src, _ := resolveSource("NESSUS", "", func(k string) string { return both[k] }); src.getenv("NESSUS_MCP_REPORT_DIRS") != reports {
+		t.Errorf("report folders: %q", src.getenv("NESSUS_MCP_REPORT_DIRS"))
+	}
+
+	// - clears a saved folder.
+	stdin = strings.NewReader("\n\n\n\n\n-\n-\n\n")
+	if code, out, errOut := runCmd(t, env, "setup"); code != 0 || !strings.Contains(out, "no report folders") {
+		t.Errorf("clearing: exit %d:\n%s%s", code, out, errOut)
+	}
+	if s, _ := loadSettings(path); s.Profiles["default"].ReportDirs != "" || s.Profiles["default"].ExportDir != "" {
+		t.Errorf("after clearing: %+v", s.Profiles["default"])
+	}
+}
+
+// When the environment's settings are used instead of a saved default profile, a
+// connection problem says so, and so does doctor.
+func TestShadowedProfile(t *testing.T) {
+	path := writeSettings(t, Settings{Default: "lab", Profiles: map[string]Profile{"lab": {URL: "https://lab:8834", AccessKey: "a", SecretKey: "b"}}})
+	bad := fakeScanner(t, false)
+	env := map[string]string{"NESSUS_MCP_CONFIG": path, "NESSUS_URL": bad.URL, "NESSUS_ACCESS_KEY": "x", "NESSUS_SECRET_KEY": "y", "NESSUS_INSECURE": "true"}
+	src, err := resolveSource("NESSUS", "", func(k string) string { return env[k] })
+	if err != nil || src.profile != "" || src.shadowed != "lab" {
+		t.Fatalf("%+v, %v", src, err)
+	}
+	sc := connect(context.Background(), src, io.Discard)
+	if sc.DetectErr == nil || !strings.Contains(sc.DetectErr.Error(), "take precedence over the lab profile in "+path) {
+		t.Errorf("detect error: %v", sc.DetectErr)
+	}
+	if _, out, _ := runCmd(t, env, "doctor"); !strings.Contains(out, "NESSUS_URL is set, so the lab profile in "+path+" isn't used") {
+		t.Errorf("doctor:\n%s", out)
+	}
+	// Another prefix, or no config file, isn't overriding anything.
+	if src, _ := resolveSource("LAB", "", func(k string) string { return env[k] }); src.shadowed != "" {
+		t.Errorf("another prefix: %+v", src)
+	}
+	delete(env, "NESSUS_MCP_CONFIG")
+	if src, _ := resolveSource("NESSUS", "", func(k string) string { return env[k] }); src.shadowed != "" {
+		t.Errorf("no file: %+v", src)
 	}
 }
 

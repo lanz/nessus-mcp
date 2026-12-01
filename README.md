@@ -168,9 +168,13 @@ from scanned hosts, which could try to steer an assistant into acting on it.
 Every call passes three checks:
 
 1. **Target allowlist.** Every target must be inside `NESSUS_MCP_ALLOWED_TARGETS`.
-   - Entries can be IPs, CIDR blocks, ranges, host names, and `*.domain` wildcards for
-     subdomains.
-   - Anything the server can't parse is refused.
+   - Entries can be IPs, CIDR blocks, ranges (`192.0.2.1-192.0.2.20` or `192.0.2.1-20`),
+     octet ranges (`192.0.2-3.1-20`, `192.0.2/3.1-20`, or `192.0.2.*`), host names, and
+     `*.domain` wildcards for subdomains, separated by commas, semicolons, or spaces. En and
+     em dashes count as hyphens, so a pasted range works.
+   - Anything the server can't parse is refused. `setup` asks again for targets it can't
+     read, and shows how it read ones in another form, such as an octet range, before
+     saving them.
    - A scan's configured targets are read from the scan editor, because a scan that
      has never run doesn't report them anywhere else.
    - A scan whose targets can't all be checked is refused: uploaded target files, target
@@ -205,7 +209,7 @@ The simplest way to connect a scanner is to save its settings once with
 `nessus-mcp setup`, then add the server to each MCP client:
 
 ```bash
-nessus-mcp setup                         # asks for the URL, the API keys, and the certificate
+nessus-mcp setup                         # asks for the URL, the API keys, the certificate, and the folders
 nessus-mcp config -client claude-code    # prints the client's settings, with no keys in them
 ```
 
@@ -282,7 +286,16 @@ default. The server takes its scanner settings from one place, never mixing them
 3. The default profile.
 
 So settings a client already passes in its environment keep working, and take
-precedence over the default profile. `doctor` says which one it used.
+precedence over the default profile. `doctor` says which one it used, and warns when
+`NESSUS_URL` overrides a saved default profile. When the server can't connect with
+settings from the environment while there's a default profile, its error says so too,
+so an MCP client whose settings still set the `NESSUS_` variables is easy to spot:
+remove them from the client's settings to use the profile.
+
+A profile can also hold the report and export folders, which `setup` asks for
+(`report_dirs` and `export_dir`). When it does, they take precedence over
+`NESSUS_MCP_REPORT_DIRS` and `NESSUS_MCP_EXPORT_DIR`; when it doesn't, those variables
+apply. At a prompt with a saved answer, Enter keeps it and `-` clears it.
 
 A profile can also turn on the [write tools](#write-tools-nessus-manager), with
 `setup -allow-writes TARGETS`. A profile that does supplies all of their settings

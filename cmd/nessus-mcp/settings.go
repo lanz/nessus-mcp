@@ -37,6 +37,11 @@ type Profile struct {
 	EnableWrites   bool   `json:"enable_writes,omitempty"`
 	AllowedTargets string `json:"allowed_targets,omitempty"`
 	AuditLog       string `json:"audit_log,omitempty"`
+	// ReportDirs are the folders the report tools may read .nessus files from, separated
+	// like PATH, and ExportDir is where scan_export saves scans. Empty leaves them to the
+	// environment (NESSUS_MCP_REPORT_DIRS and NESSUS_MCP_EXPORT_DIR).
+	ReportDirs string `json:"report_dirs,omitempty"`
+	ExportDir  string `json:"export_dir,omitempty"`
 }
 
 // Settings is the config file.
@@ -158,6 +163,21 @@ type source struct {
 	// profileWrites is set when the profile turns the write tools on, so their settings
 	// come from it too.
 	profileWrites bool
+	// shadowed is the config file's default profile, and shadowedPath the file, when
+	// the environment's settings are used instead of it.
+	shadowed, shadowedPath string
+}
+
+// shadowHint explains, after a connection problem, that the settings came from the
+// environment rather than the saved default profile, which is easy to miss: an MCP
+// client whose settings set NESSUS_URL never uses the profile.
+func (s source) shadowHint() string {
+	if s.shadowed == "" {
+		return ""
+	}
+	return fmt.Sprintf(". These settings come from %s_URL and the other %s_ variables (in the MCP client's settings, "+
+		"or the shell), which take precedence over the %s profile in %s: remove them to use the profile",
+		s.prefix, s.prefix, s.shadowed, s.shadowedPath)
 }
 
 // writesName says where a write setting comes from, for messages:
@@ -201,6 +221,9 @@ func resolveSource(prefix, profile string, getenv func(string) string) (source, 
 		profile = strings.TrimSpace(getenv("NESSUS_PROFILE"))
 	}
 	if profile == "" && (strings.TrimSpace(getenv(prefix+"_URL")) != "" || prefix != "NESSUS") {
+		if prefix == "NESSUS" {
+			env.shadowed, env.shadowedPath = defaultProfile(getenv)
+		}
 		return env, nil
 	}
 	if profile != "" && !profilePattern.MatchString(profile) {
@@ -254,6 +277,13 @@ func resolveSource(prefix, profile string, getenv func(string) string) (source, 
 		values["NESSUS_MCP_ALLOWED_TARGETS"] = p.AllowedTargets
 		values["NESSUS_MCP_AUDIT_LOG"] = p.AuditLog
 	}
+	// The folders, when the profile sets them; otherwise they come from the environment.
+	if p.ReportDirs != "" {
+		values["NESSUS_MCP_REPORT_DIRS"] = p.ReportDirs
+	}
+	if p.ExportDir != "" {
+		values["NESSUS_MCP_EXPORT_DIR"] = p.ExportDir
+	}
 	return source{
 		getenv: func(k string) string {
 			if v, ok := values[k]; ok {
@@ -263,4 +293,27 @@ func resolveSource(prefix, profile string, getenv func(string) string) (source, 
 		},
 		prefix: prefix, profile: profile, path: path, profileWrites: p.EnableWrites,
 	}, nil
+}
+
+// defaultProfile returns the profile the config file would supply when none is named
+// (its default, or its only one), and the file, or "" when there's none or the file
+// can't be read.
+func defaultProfile(getenv func(string) string) (string, string) {
+	path, err := settingsPath(getenv)
+	if err != nil {
+		return "", ""
+	}
+	s, err := loadSettings(path)
+	if err != nil {
+		return "", ""
+	}
+	if s.Default != "" {
+		return s.Default, path
+	}
+	if len(s.Profiles) == 1 {
+		for name := range s.Profiles {
+			return name, path
+		}
+	}
+	return "", ""
 }

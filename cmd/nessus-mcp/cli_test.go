@@ -258,7 +258,7 @@ func TestLaunchScreen(t *testing.T) {
 		var b bytes.Buffer
 		launchScreen(&b, c.sc, source{getenv: noEnv, prefix: "LAB"})
 		out := b.String()
-		for _, w := range []string{"█", c.want, "nessus-mcp config", "nessus-mcp doctor", "Ctrl+C"} {
+		for _, w := range []string{"█", c.want, "nessus-mcp setup", "nessus-mcp config", "nessus-mcp doctor", "Ctrl+C"} {
 			if !strings.Contains(out, w) {
 				t.Errorf("lacks %q:\n%s", w, out)
 			}

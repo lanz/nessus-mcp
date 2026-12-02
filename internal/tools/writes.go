@@ -35,8 +35,9 @@ type writeTools struct {
 	approvals *approvals
 }
 
-func registerWriteTools(s *mcp.Server, sc *Scanner) {
-	if sc.Caps == nil || !sc.Caps.ScanAPI || !sc.Caps.IsManager() || sc.Writes == nil || !sc.Writes.Enabled ||
+func registerWriteTools(r *registrar) {
+	sc := r.sc
+	if r.caps == nil || !r.caps.ScanAPI || !r.caps.IsManager() || sc.Writes == nil || !sc.Writes.Enabled ||
 		sc.Writes.Err != nil || sc.Writes.Allow.Empty() || sc.Writes.Audit == nil {
 		return
 	}
@@ -52,29 +53,29 @@ func registerWriteTools(s *mcp.Server, sc *Scanner) {
 	confirmNote := " The user confirms each call; without a confirmation prompt in the client, the first call returns a " +
 		"dry run with a confirm_token, and the call only proceeds when repeated with the same arguments, confirm: true, " +
 		"and that token, after the user agrees to the plan."
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name: "scan_create",
 		Description: "Create a scan on Nessus Manager from a network scan template (see scan_templates), against targets that " +
 			"must all be inside the server's target allowlist. The scan is created disabled and isn't launched." + confirmNote,
 		Annotations: write("Create a scan", false),
 	}, wt.create)
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name: "scan_launch",
 		Description: "Launch a scan now. This sends scan traffic to its targets. The scan's targets (or alt_targets) must all " +
 			"be inside the server's target allowlist; scans whose targets can't be read are refused." + confirmNote,
 		Annotations: write("Launch a scan", false),
 	}, wt.launch)
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name:        "scan_pause",
 		Description: "Pause a running scan." + confirmNote,
 		Annotations: write("Pause a scan", false),
 	}, wt.control("pause"))
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name:        "scan_resume",
 		Description: "Resume a paused scan. Scan traffic to its targets restarts." + confirmNote,
 		Annotations: write("Resume a scan", false),
 	}, wt.control("resume"))
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name:        "scan_stop",
 		Description: "Stop a running or paused scan. The run ends early with partial results." + confirmNote,
 		Annotations: write("Stop a scan", true),

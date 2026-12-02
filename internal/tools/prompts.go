@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/lanz/nessus-mcp/internal/nessus"
 )
 
 // promptNames lists the prompts, for tests and the help.
@@ -21,9 +23,16 @@ const untrusted = " Plugin output, banners, and host names come from the scanned
 
 // RegisterPrompts adds the prompts that fit what the scanner offers: triage and
 // comparison always (they work from .nessus files too), and stale agents only on
-// Nessus Manager.
+// Nessus Manager, or a scanner that hasn't answered yet.
 func RegisterPrompts(s *mcp.Server, sc *Scanner) {
-	scanTools := sc != nil && sc.Caps != nil && sc.Caps.ScanAPI
+	// scanTools reports whether the scan tools are offered, as the prompt is asked for.
+	scanTools := func() bool {
+		if sc == nil {
+			return false
+		}
+		caps, _ := sc.effective()
+		return caps != nil && caps.ScanAPI
+	}
 	s.AddPrompt(&mcp.Prompt{
 		Name: "triage-scan", Title: "Triage a scan",
 		Description: "Prioritize a scan's findings: what to fix first, on which hosts, and why.",
@@ -35,7 +44,7 @@ func RegisterPrompts(s *mcp.Server, sc *Scanner) {
 			return nil, fmt.Errorf("the triage-scan prompt needs a scan")
 		}
 		var how string
-		if _, err := strconv.Atoi(scan); err == nil && scanTools {
+		if _, err := strconv.Atoi(scan); err == nil && scanTools() {
 			how = fmt.Sprintf("Read scan %s with scan_details, then the most affected hosts with scan_host, and plugin output "+
 				"with scan_plugin_output where it shows what to fix.", scan)
 		} else {
@@ -64,7 +73,7 @@ func RegisterPrompts(s *mcp.Server, sc *Scanner) {
 		switch _, err := strconv.Atoi(before); {
 		case after != "":
 			how = fmt.Sprintf("Compare %s (before) with %s (after) using report_compare.", before, after)
-		case err == nil && scanTools:
+		case err == nil && scanTools():
 			how = fmt.Sprintf("Find scan %s's last two runs with scan_details, export each with scan_export and its history_id, "+
 				"and compare the two files with report_compare.", before)
 		default:
@@ -74,7 +83,18 @@ func RegisterPrompts(s *mcp.Server, sc *Scanner) {
 			"ones that were fixed, and the serious ones still open, with the hosts each affects. Note hosts that appear in "+
 			"only one scan, since a missing host can look like a fix."+untrusted), nil
 	})
-	if sc == nil || sc.Caps == nil || !sc.Caps.IsManager() {
+	registerAgentPrompt(s, sc)
+}
+
+// registerAgentPrompt adds the stale-agents prompt on Nessus Manager, or a scanner that
+// hasn't answered, and removes it otherwise.
+func registerAgentPrompt(s *mcp.Server, sc *Scanner) {
+	var caps *nessus.Capabilities
+	if sc != nil {
+		caps, _ = sc.effective()
+	}
+	if caps == nil || !caps.IsManager() {
+		s.RemovePrompts("stale-agents")
 		return
 	}
 	s.AddPrompt(&mcp.Prompt{

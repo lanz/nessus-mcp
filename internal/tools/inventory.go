@@ -33,39 +33,39 @@ const (
 
 // registerInventoryTools adds the plugin-family and policy reads on any connected
 // scanner, and the scanner and agent reads on Nessus Manager.
-func registerInventoryTools(s *mcp.Server, sc *Scanner) {
-	if sc.Caps == nil {
+func registerInventoryTools(r *registrar) {
+	if r.caps == nil {
 		return
 	}
-	it := &inventoryTools{c: sc.Client, now: time.Now}
-	mcp.AddTool(s, &mcp.Tool{
+	it := &inventoryTools{c: r.sc.Client, now: time.Now}
+	add(r, &mcp.Tool{
 		Name: "plugin_families",
 		Description: "List the scanner's plugin families with how many plugins each holds, or, given a family, the plugins " +
 			"in it, optionally filtered by name. Look a plugin up with plugin_details.",
 		Annotations: readOnlyTool("Plugin families"),
 	}, it.families)
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name:        "policy_list",
 		Description: "List the scanner's scan policies: name, description, template, owner, sharing, and when each was created and last changed.",
 		Annotations: readOnlyTool("Scan policies"),
 	}, it.policies)
-	if !sc.Caps.IsManager() {
+	if !r.caps.IsManager() {
 		return
 	}
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name: "scanner_list",
 		Description: "List Nessus Manager's scanners, itself and the scanners linked to it: name, type, status, versions, " +
 			"loaded plugin set, last connection, and load.",
 		Annotations: readOnlyTool("Linked scanners"),
 	}, it.scanners)
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name: "agent_list",
 		Description: "List the Nessus Agents linked to Nessus Manager: status, IP, platform, agent version, groups, and " +
 			"when each last connected and was last scanned. Filter by status, group, name, or agents that haven't " +
 			"connected for a number of days (not_seen_days), to find agents that stopped checking in.",
 		Annotations: readOnlyTool("Agents"),
 	}, it.agents)
-	mcp.AddTool(s, &mcp.Tool{
+	add(r, &mcp.Tool{
 		Name:        "agent_group_list",
 		Description: "List Nessus Manager's agent groups, with how many agents each holds, its owner, and sharing.",
 		Annotations: readOnlyTool("Agent groups"),

@@ -195,6 +195,17 @@ func TestRetriesGiveUp(t *testing.T) {
 	}
 }
 
+func TestWithoutRetries(t *testing.T) {
+	var calls atomic.Int32
+	srv := scanner(t, map[string]http.HandlerFunc{
+		"GET /server/status": func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(http.StatusTooManyRequests) },
+	})
+	_, err := newClient(t, srv, func(c *Config) { c.Retries = 2 }).Status(WithoutRetries(context.Background()))
+	if err == nil || calls.Load() != 1 {
+		t.Errorf("err %v after %d calls", err, calls.Load())
+	}
+}
+
 func TestNoRetryOnClientErrors(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError} {
 		var calls atomic.Int32

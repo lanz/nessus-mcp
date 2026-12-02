@@ -229,7 +229,8 @@ func (sc *Scanner) check(ctx context.Context, force bool) error {
 	}
 	sc.mu.Unlock()
 
-	dctx, cancel := context.WithTimeout(ctx, DetectTimeout)
+	// One attempt: this is itself a retry, and a call is waiting on it.
+	dctx, cancel := context.WithTimeout(nessus.WithoutRetries(ctx), DetectTimeout)
 	defer cancel()
 	caps, err := nessus.Detect(dctx, sc.Client)
 	if err != nil && ctx.Err() != nil {

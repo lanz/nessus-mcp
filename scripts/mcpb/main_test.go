@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,28 +21,50 @@ func TestManifest(t *testing.T) {
 		t.Errorf("version %v", m["version"])
 	}
 
-	// Every tool but the write tools, which the extension doesn't offer.
+	// Every tool, the write tools included, which say they're off unless a profile
+	// turns them on.
 	var names []string
 	for _, tl := range m["tools"].([]tool) {
 		names = append(names, tl.Name)
 		if tl.Description == "" {
 			t.Errorf("%s has no description", tl.Name)
 		}
+		if writeTools[tl.Name] != strings.HasPrefix(tl.Description, "Off unless a profile") {
+			t.Errorf("%s: %q", tl.Name, tl.Description)
+		}
 	}
-	for _, want := range []string{"server_status", "report_summary", "scan_list", "scan_export", "agent_list", "scanner_list"} {
+	for _, want := range []string{"server_status", "report_summary", "scan_list", "scan_export", "agent_list", "scanner_list",
+		"scan_create", "scan_launch", "scan_pause", "scan_resume", "scan_stop"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("lacks %s: %v", want, names)
 		}
 	}
-	for _, n := range names {
-		if slices.Contains([]string{"scan_create", "scan_launch", "scan_pause", "scan_resume", "scan_stop"}, n) {
-			t.Errorf("offers the write tool %s", n)
+
+	// The settings are listed in the order Claude Desktop shows them.
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"profile", "scanner_url", "access_key", "secret_key", "ca_bundle", "insecure", "report_dir", "export_dir"}
+	section := string(data[strings.Index(string(data), `"user_config"`):])
+	last := -1
+	for _, name := range order {
+		i := strings.Index(section, `"`+name+`":{`)
+		if i < last {
+			t.Errorf("%s is out of order in %s", name, section[:min(len(section), 400)])
 		}
+		last = i
 	}
 
 	// Every setting the environment refers to exists, every setting is used, the keys
 	// are sensitive, and none is required.
-	cfg := m["user_config"].(map[string]any)
+	cfg := map[string]any{}
+	for _, st := range m["user_config"].(settings) {
+		cfg[st.name] = st.config
+	}
+	if len(cfg) != len(order) {
+		t.Errorf("settings %v, want %v", cfg, order)
+	}
 	env := m["server"].(map[string]any)["mcp_config"].(map[string]any)["env"].(map[string]string)
 	ref := regexp.MustCompile(`^\$\{user_config\.([a-z_]+)\}$`)
 	used := map[string]bool{}

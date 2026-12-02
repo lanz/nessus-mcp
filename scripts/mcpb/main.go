@@ -17,11 +17,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/lanz/nessus-mcp/internal/nessus"
+	"github.com/lanz/nessus-mcp/internal/safety"
 	"github.com/lanz/nessus-mcp/internal/server"
 	"github.com/lanz/nessus-mcp/internal/tools"
 )
@@ -59,11 +61,43 @@ func Bin(platform string) string {
 	return "server/" + platform + "/" + server.Name
 }
 
-// userConfig is what Claude Desktop asks for when the extension is installed. Every
-// setting is optional: with no scanner, the report tools still work. The write tools
-// aren't settings here: they come from a profile that `nessus-mcp setup -allow-writes`
-// saved, which keeps turning them on a deliberate step, with its target allowlist.
-func userConfig() map[string]any {
+// setting is one of the settings Claude Desktop asks for.
+type setting struct {
+	name   string
+	config map[string]any
+}
+
+// settings keeps the settings in order: Claude Desktop shows them in the order the
+// manifest lists them, and a Go map would list them alphabetically.
+type settings []setting
+
+func (s settings) MarshalJSON() ([]byte, error) {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, st := range s {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		name, _ := json.Marshal(st.name)
+		value, err := json.Marshal(st.config)
+		if err != nil {
+			return nil, err
+		}
+		b.Write(name)
+		b.WriteByte(':')
+		b.Write(value)
+	}
+	b.WriteByte('}')
+	return []byte(b.String()), nil
+}
+
+// userConfig is what Claude Desktop asks for when the extension is installed, in the
+// order it shows them: the profile first, since it replaces the rest, then the scanner,
+// its keys, its certificate, and the folders. Every setting is optional: with no
+// scanner, the report tools still work. The write tools aren't settings here: they come
+// from a profile that `nessus-mcp setup -allow-writes` saved, which keeps turning them
+// on a deliberate step, with its target allowlist.
+func userConfig() settings {
 	opt := func(typ, title, desc string, extra ...any) map[string]any {
 		m := map[string]any{"type": typ, "title": title, "description": desc, "required": false}
 		for i := 0; i+1 < len(extra); i += 2 {
@@ -74,26 +108,26 @@ func userConfig() map[string]any {
 		}
 		return m
 	}
-	return map[string]any{
-		"profile": opt("string", "Profile",
+	return settings{
+		{"profile", opt("string", "Profile",
 			"A scanner profile saved with `nessus-mcp setup`, by name. It's used instead of the settings below, with its "+
-				"write tools if it turns them on. Leave empty to use the settings below, or, when they're empty too, the "+
-				"default profile."),
-		"scanner_url": opt("string", "Scanner URL",
+				"write tools and folders if it sets them. Leave empty to use the settings below, or, when they're empty "+
+				"too, the default profile.")},
+		{"scanner_url", opt("string", "Scanner URL",
 			"The Nessus scanner, such as https://nessus.example.com:8834. Leave empty to use a profile saved with "+
-				"`nessus-mcp setup`, or only the .nessus report tools."),
-		"access_key": opt("string", "Access key",
-			"The API user's access key, from Settings > My Account > API Keys in Nessus.", "sensitive", true),
-		"secret_key": opt("string", "Secret key", "The API user's secret key.", "sensitive", true),
-		"ca_bundle": opt("file", "CA certificate",
+				"`nessus-mcp setup`, or only the .nessus report tools.")},
+		{"access_key", opt("string", "Access key",
+			"The API user's access key, from Settings > My Account > API Keys in Nessus.", "sensitive", true)},
+		{"secret_key", opt("string", "Secret key", "The API user's secret key.", "sensitive", true)},
+		{"ca_bundle", opt("file", "CA certificate",
 			"A PEM file of CA certificates to trust for the scanner. Nessus signs its certificate with its own CA, "+
-				"which https://<scanner>:8834/getcert downloads."),
-		"insecure": opt("boolean", "Skip certificate verification",
-			"Don't verify the scanner's certificate. Use it only in a lab.", "default", false),
-		"report_dir": opt("directory", "Report folder",
-			"The folder the report tools may read .nessus files from. Leave empty to allow any .nessus file."),
-		"export_dir": opt("directory", "Export folder",
-			"Where scan_export saves scans. Defaults to the report folder, and must be inside it when it's set."),
+				"which https://<scanner>:8834/getcert downloads.")},
+		{"insecure", opt("boolean", "Skip certificate verification",
+			"Don't verify the scanner's certificate. Use it only in a lab.", "default", false)},
+		{"report_dir", opt("directory", "Report folder",
+			"The folder the report tools may read .nessus files from. Leave empty to allow any .nessus file.")},
+		{"export_dir", opt("directory", "Export folder",
+			"Where scan_export saves scans. Defaults to the report folder, and must be inside it when it's set.")},
 	}
 }
 
@@ -159,12 +193,29 @@ func manifest(version string) (map[string]any, error) {
 	}, nil
 }
 
-// serverTools lists the tools the server offers on Nessus Manager with the scan API,
-// the most any scanner gets, without the write tools, which the extension doesn't
-// offer. Each has the first sentence of its description. Nothing is sent to a scanner:
-// tools are registered from the capabilities alone.
+// serverTools lists the tools the server offers on Nessus Manager with the scan API
+// and the write tools on, the most any scanner gets. Claude Desktop shows this list on
+// the extension's page; the server offers the ones the scanner's license and the
+// profile allow. Each has the first sentence of its description, and the write tools
+// say they're off unless a profile turns them on. Nothing is sent to a scanner: tools
+// are registered from the capabilities alone.
 func serverTools() ([]tool, error) {
 	c, err := nessus.New(nessus.Config{URL: "https://scanner.invalid:8834", AccessKey: "x", SecretKey: "x"})
+	if err != nil {
+		return nil, err
+	}
+	// The write tools need an allowlist and an audit log to be registered; they're
+	// thrown away, since nothing is called.
+	dir, err := os.MkdirTemp("", "mcpb-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	allow, err := safety.ParseAllowlist("192.0.2.0/24")
+	if err != nil {
+		return nil, err
+	}
+	audit, err := safety.OpenAuditLog(filepath.Join(dir, "audit.log"))
 	if err != nil {
 		return nil, err
 	}
@@ -172,6 +223,7 @@ func serverTools() ([]tool, error) {
 		Client:    c,
 		Caps:      &nessus.Capabilities{Edition: "manager", Product: "Nessus Manager", ScanAPI: true, Agents: true, Ready: true},
 		ExportDir: os.TempDir(),
+		Writes:    &tools.Writes{Enabled: true, Allow: allow, Audit: audit},
 	}
 	srv, err := server.New(server.Options{Scanner: sc})
 	if err != nil {
@@ -195,9 +247,23 @@ func serverTools() ([]tool, error) {
 	}
 	var out []tool
 	for _, t := range res.Tools {
-		out = append(out, tool{Name: t.Name, Description: firstSentence(t.Description)})
+		desc := firstSentence(t.Description)
+		if writeTools[t.Name] {
+			desc = "Off unless a profile saved with `nessus-mcp setup -allow-writes` turns it on: " + lowerFirst(desc)
+		}
+		out = append(out, tool{Name: t.Name, Description: desc})
 	}
 	return out, nil
+}
+
+// writeTools are the tools that change a scanner.
+var writeTools = map[string]bool{"scan_create": true, "scan_launch": true, "scan_pause": true, "scan_resume": true, "scan_stop": true}
+
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
 }
 
 func firstSentence(s string) string {

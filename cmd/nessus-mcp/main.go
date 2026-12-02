@@ -185,6 +185,10 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 		fmt.Fprintln(stderr, server.Name+":", err)
 		return 1
 	}
+	// A scanner that didn't answer, say before a VPN is up, is checked again in the
+	// background, and its tools become usable when it answers.
+	scanner.Log = logs
+	go scanner.Watch(ctx)
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, server.Name+":", err)
 		return 1

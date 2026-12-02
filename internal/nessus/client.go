@@ -217,6 +217,14 @@ func (c *Client) url(path string, query url.Values) string {
 	return u.String()
 }
 
+type noRetriesKey struct{}
+
+// WithoutRetries returns a context whose requests are tried once, for a check that's
+// itself a retry, such as checking again for a scanner that didn't answer.
+func WithoutRetries(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noRetriesKey{}, true)
+}
+
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte, auth bool, out any) error {
 	path = strings.TrimLeft(path, "/")
 	target := c.url(path, query)
@@ -231,7 +239,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 		lastErr = err
 		wait, retry := c.retryAfter(resp, err, attempt)
-		if !retry || method != http.MethodGet || attempt >= c.retries || ctx.Err() != nil {
+		if !retry || method != http.MethodGet || attempt >= c.retries || ctx.Err() != nil || ctx.Value(noRetriesKey{}) != nil {
 			return lastErr
 		}
 		if err := c.sleep(ctx, wait); err != nil {

@@ -355,10 +355,20 @@ settings, so the API keys never pass through a proxy, and it never follows redir
 | `manager` | Nessus Manager | Offered. Write tools too, when enabled |
 | `scan-api` | Professional or Expert whose license includes the scan API | Offered |
 | `restricted` | The license doesn't include the scan API. This is common on Professional and Expert | None. Export scans from the web UI and use the report tools |
-| `unavailable` | A scanner is configured but couldn't be used at startup (bad keys, unreachable, TLS) | None until the server restarts |
+| `unavailable` | A scanner is configured but hasn't answered (unreachable, TLS), or rejected the API keys | Unreachable: every tool the settings could allow, marked "Not available yet" (see below). Rejected keys: none until the keys are fixed and the server restarts |
 | `offline` | No scanner is configured | None |
 
 The server never works around a license that doesn't include the scan API.
+
+**A scanner that isn't reachable yet.** If the scanner doesn't answer at startup, for
+example because a VPN isn't connected yet, the server still lists the scanner tools its
+settings could allow: every scan, plugin, policy, and Nessus Manager tool, and the write
+tools when they're on. Each description starts "Not available yet", and each call checks
+the scanner again, so it works as soon as the scanner is reachable, or says it still
+isn't. The server also checks every 30 seconds, and `server_status` checks too. When the
+scanner answers, the server replaces the list with the tools its license allows and tells
+the client the list changed. Clients that don't refresh their tool list during a session
+show the change in the next one.
 
 ## Network and privacy
 

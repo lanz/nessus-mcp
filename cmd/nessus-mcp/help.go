@@ -135,6 +135,9 @@ func scannerLine(sc *tools.Scanner, src source) string {
 		return fmt.Sprintf("none configured (%s isn't set; `%s setup` saves one): the report tools only", src.name("URL"), server.Name)
 	case sc.ConfigErr != nil:
 		return "not used: " + sc.ConfigErr.Error()
+	case sc.Caps == nil && sc.Waiting():
+		return fmt.Sprintf("%s isn't reachable yet (%v); its tools work once it answers, which the server checks every 30 seconds",
+			sc.Client.Host(), sc.DetectErr)
 	case sc.Caps == nil:
 		return fmt.Sprintf("%s isn't available: %v", sc.Client.Host(), sc.DetectErr)
 	}

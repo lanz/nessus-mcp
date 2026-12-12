@@ -179,8 +179,8 @@ Every call passes three checks:
    recognize. Launch those from the web UI, or pass `alt_targets`.
    - An empty target, such as an empty `alt_targets` entry, is refused.
    - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`) are refused; write them as IPv4.
-   - Resuming a scan re-checks its configured targets (not the `alt_targets` of the run
-     being resumed, which the scanner doesn't report).
+   - Resuming a scan re-checks its configured targets, and the targets the scanner reports
+     for the paused run, when they differ. Both must be inside the allowlist.
    - Host names are matched by name. The server doesn't resolve them, so the allowlist
      should include every name you expect a scan to use.
 2. **Confirmation.** Clients that can show prompts get a confirmation question on every

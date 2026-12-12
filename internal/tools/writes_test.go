@@ -51,6 +51,9 @@ func newWriteScanner(t *testing.T, edition string) *writeScanner {
 		"/scans/18": `{"info": {"name": "Agent scan", "status": "empty"}}`,
 		"/scans/19": `{"info": {"name": "Never run", "status": "empty"}}`,
 		"/scans/20": `{"info": {"name": "Processing results", "status": "processing"}}`,
+		// Paused while scanning other targets than it's configured for, as when launched
+		// with alt_targets.
+		"/scans/21": `{"info": {"name": "Paused, other targets", "status": "paused", "targets": "198.51.100.7"}}`,
 	}
 	// The scan editor holds the configured targets; /scans/{id} doesn't for a scan that
 	// has never run.
@@ -70,6 +73,7 @@ func newWriteScanner(t *testing.T, edition string) *writeScanner {
 		"/editor/scan/18": editor("192.0.2.5", nil, true),
 		"/editor/scan/19": editor("192.0.2.9", nil, false),
 		"/editor/scan/20": editor("192.0.2.9", nil, false),
+		"/editor/scan/21": editor("192.0.2.5", nil, false),
 	}
 	ws := &writeScanner{}
 	ws.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -382,6 +386,9 @@ func TestAllowlistRefusals(t *testing.T) {
 		{"scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{""}, "confirm": true}, "empty entry"},
 		{"scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{"192.0.2.9", " "}}, "empty entry"},
 		{"scan_create", map[string]any{"name": "x", "template": "basic", "targets": " , ", "confirm": true}, "no targets"},
+		// Resume checks the paused run's targets too, not only the configured ones.
+		{"scan_resume", map[string]any{"scan_id": 21, "confirm": true}, "198.51.100.7"},
+		{"scan_resume", map[string]any{"scan_id": 21}, "198.51.100.7"},
 	}
 	for _, c := range cases {
 		if msg := call(t, env.cs, c.tool, c.args, nil); !strings.Contains(msg, c.want) {

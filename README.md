@@ -179,6 +179,8 @@ Every call passes three checks:
    recognize. Launch those from the web UI, or pass `alt_targets`.
    - An empty target, such as an empty `alt_targets` entry, is refused.
    - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`) are refused; write them as IPv4.
+   - IPv6 addresses with a zone (`fe80::1%eth0`) are refused, in targets and in the
+     allowlist, since the text after the `%` isn't checked.
    - Resuming a scan re-checks its configured targets (not the `alt_targets` of the run
      being resumed, which the scanner doesn't report).
    - Host names are matched by name. The server doesn't resolve them, so the allowlist

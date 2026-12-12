@@ -304,6 +304,12 @@ func split(s string) []string {
 // addrSpan parses an IP, CIDR or range. ok is false when s isn't address-shaped at all
 // (it may be a host name); err is set when it looks like an address but is invalid.
 func addrSpan(s string) (span, bool, error) {
+	// An IPv6 zone (fe80::1%eth0) can hold any bytes, which netip accepts without
+	// checking, so text after the % could carry a CIDR length, a range, or another
+	// target that Nessus might read. No allowlist or scan target needs one.
+	if strings.Contains(s, "%") {
+		return span{}, false, errors.New("IPv6 zones (%) aren't accepted; write the address without one")
+	}
 	if p, err := netip.ParsePrefix(s); err == nil {
 		p = p.Masked()
 		return span{p.Addr(), lastAddr(p)}, true, nil

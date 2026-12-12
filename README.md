@@ -15,8 +15,10 @@ Support. Report problems in this repository's issues.
 ## Install
 
 Releases are on the [releases page](https://github.com/lanz/nessus-mcp/releases), with a
-`SHA256SUMS` file, an SBOM, and build provenance attestations
-(`gh attestation verify FILE --repo lanz/nessus-mcp`).
+`SHA256SUMS` file, an SBOM of the released binaries, and build provenance attestations
+for every file (`gh attestation verify FILE --repo lanz/nessus-mcp`). The archives are
+reproducible: building the same tag with the Go version a binary records
+(`go version -m`) makes the same files.
 
 - **Claude Desktop extension.** Download `nessus-mcp_<version>.mcpb` and open it, or
   drag it onto **Settings > Extensions**. Claude Desktop asks for the scanner's URL,
@@ -175,11 +177,12 @@ Every call passes three checks:
    - A scan's configured targets are read from the scan editor, because a scan that
      has never run doesn't report them anywhere else.
    - A scan whose targets can't all be checked is refused: uploaded target files, target
-     groups, tag targets, agent scans, and any other source of targets the server doesn't
-   recognize. Launch those from the web UI, or pass `alt_targets`. Agent scans are
-   refused even with `alt_targets`, since their agents scan their own hosts.
+       groups, tag targets, agent scans, and any other source of targets the server doesn't
+     recognize. Launch those from the web UI, or pass `alt_targets`. Agent scans are
+     refused even with `alt_targets`, since their agents scan their own hosts.
    - An empty target, such as an empty `alt_targets` entry, is refused.
-   - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`) are refused; write them as IPv4.
+   - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`, or the NAT64 form
+     `64:ff9b::192.0.2.5`) are refused; write them as IPv4.
    - Resuming a scan re-checks its configured targets, and the targets the scanner reports
      for the paused run, when they differ. Both must be inside the allowlist.
    - Host names are matched by name. The server doesn't resolve them, so the allowlist

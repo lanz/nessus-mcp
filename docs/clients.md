@@ -201,7 +201,7 @@ Every client above can run the server from its container image instead of a bina
 }
 ```
 
-Inside the container, `localhost` is the container itself: use the scanner's host name, or, with Docker Desktop, `host.docker.internal` for a scanner on the same computer, if its certificate lists that name. A CA bundle needs mounting too, with `NESSUS_CA_BUNDLE` set to its path in the container. For `scan_export`, mount the reports folder without `readonly`.
+Inside the container, `localhost` is the container itself: use the scanner's host name, or, with Docker Desktop, `host.docker.internal` for a scanner on the same computer, if its certificate lists that name. A CA bundle needs mounting too, with `NESSUS_CA_BUNDLE` set to its path in the container. For `scan_export`, mount the reports folder without `readonly`. The image runs as user 65532, not as you, so on Linux (unlike Docker Desktop), that user needs to be able to write to the folder: run the container as yourself with `--user "$(id -u):$(id -g)"`, or give the folder to that user.
 
 ## Troubleshooting
 

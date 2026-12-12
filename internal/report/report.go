@@ -278,15 +278,23 @@ type Output struct {
 	Text     string
 }
 
+// MaxOutputBlock and MaxOutputKept bound what PluginOutput keeps: each block's text, and
+// all of them together. The tools show far less, so nothing they could show is lost.
+const (
+	MaxOutputBlock = 1 << 20
+	MaxOutputKept  = 8 << 20
+)
+
 // PluginOutput streams the file again and returns the output of pluginID on the host
-// named host, on every port (or only on port, when port >= 0).
+// named host, on every port (or only on port, when port >= 0). Each block's text is cut
+// to MaxOutputBlock, and blocks past MaxOutputKept in all are left out.
 func PluginOutput(r io.Reader, host string, pluginID, port int) ([]Output, error) {
 	d := newDecoder(r)
 	if err := expectRoot(d); err != nil {
 		return nil, err
 	}
 	var out []Output
-	current := ""
+	current, kept := "", 0
 	want := strconv.Itoa(pluginID)
 	for {
 		tok, err := d.Token()
@@ -310,9 +318,18 @@ func PluginOutput(r io.Reader, host string, pluginID, port int) ([]Output, error
 				err = d.Skip()
 				break
 			}
+			if kept >= MaxOutputKept {
+				err = d.Skip()
+				break
+			}
 			var it reportItem
 			if err = d.DecodeElement(&it, &se); err == nil && it.Output != nil {
-				out = append(out, Output{Port: it.Port, Protocol: it.Protocol, Service: it.Service, Text: *it.Output})
+				text := *it.Output
+				if len(text) > MaxOutputBlock {
+					text = text[:MaxOutputBlock]
+				}
+				kept += len(text)
+				out = append(out, Output{Port: it.Port, Protocol: it.Protocol, Service: it.Service, Text: text})
 			}
 		}
 		if err != nil {
@@ -321,8 +338,39 @@ func PluginOutput(r io.Reader, host string, pluginID, port int) ([]Output, error
 	}
 }
 
+// MaxTextRun bounds the text between two pieces of markup in a report. encoding/xml
+// holds each element's text in memory whole, so one huge element could otherwise run the
+// server out of memory; real plugin output is far smaller.
+const MaxTextRun = 64 << 20
+
+// ErrTextTooLarge means a report has an element whose text is larger than MaxTextRun.
+var ErrTextTooLarge = fmt.Errorf("the report has an element over %d MiB, which is too large to read", MaxTextRun>>20)
+
+// textRunLimiter fails a read once the text since the last < or > passes MaxTextRun.
+type textRunLimiter struct {
+	r   io.Reader
+	run int
+}
+
+func (l *textRunLimiter) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	chunk := p[:n]
+	if first := bytes.IndexAny(chunk, "<>"); first < 0 {
+		l.run += n
+	} else {
+		l.run += first
+		if l.run <= MaxTextRun {
+			l.run = n - bytes.LastIndexAny(chunk, "<>") - 1
+		}
+	}
+	if l.run > MaxTextRun {
+		return 0, ErrTextTooLarge
+	}
+	return n, err
+}
+
 func newDecoder(r io.Reader) *xml.Decoder {
-	d := xml.NewDecoder(r)
+	d := xml.NewDecoder(&textRunLimiter{r: r})
 	d.Strict = true // undefined entities are errors; nothing external is ever fetched
 	return d
 }

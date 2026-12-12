@@ -58,18 +58,18 @@ func registerScanTools(r *registrar) {
 	}
 	add(r, &mcp.Tool{
 		Name:        "scan_list",
-		Description: "List the scans on the scanner, with status, folder, owner, schedule and last change. Scans in the trash are left out unless include_trash is set.",
+		Description: "List the scans on the scanner, with status, folder, owner, schedule and last change. Scans in the trash are left out unless include_trash is set." + fromUsers,
 		Annotations: readOnlyTool("List scans"),
 	}, st.list)
 	add(r, &mcp.Tool{
 		Name: "scan_details",
 		Description: "Summarize one scan's results (the latest run, or history_id): targets, policy, time window, hosts by severity, " +
-			"the most severe findings, and its run history.",
+			"the most severe findings, and its run history." + fromUsers + fromHosts,
 		Annotations: readOnlyTool("Scan results"),
 	}, st.details)
 	add(r, &mcp.Tool{
 		Name:        "scan_host",
-		Description: "List one host's findings in a scan, most severe first, with its IP, FQDN, OS and scan times. Get host IDs from scan_details.",
+		Description: "List one host's findings in a scan, most severe first, with its IP, FQDN, OS and scan times. Get host IDs from scan_details." + fromHosts,
 		Annotations: readOnlyTool("Host findings"),
 	}, st.host)
 	add(r, &mcp.Tool{
@@ -106,9 +106,13 @@ type scanTools struct {
 	c         *nessus.Client
 	exportDir string
 	// exporting allows one export at a time, so a model can't fill the disk with
-	// exports running at once.
+	// exports running at once, and guards recent, the times of the last hour's exports.
 	exporting sync.Mutex
+	recent    []time.Time
 }
+
+// maxExportsPerHour limits scan_export; tests change it.
+var maxExportsPerHour = 20
 
 // scannerError turns API errors into messages that say what to do.
 func scannerError(err error, what string) error {
@@ -548,6 +552,14 @@ func (st *scanTools) export(ctx context.Context, req *mcp.CallToolRequest, in ex
 		return nil, exportOut{}, errors.New("another export is running; wait for it to finish")
 	}
 	defer st.exporting.Unlock()
+	// A limit on exports an hour, so a loop of calls can't fill the disk.
+	now := time.Now()
+	st.recent = slices.DeleteFunc(st.recent, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
+	if len(st.recent) >= maxExportsPerHour {
+		return nil, exportOut{}, fmt.Errorf("%d scans were exported in the last hour, which is the limit; try again later, "+
+			"or export from the web UI", maxExportsPerHour)
+	}
+	st.recent = append(st.recent, now)
 	path, n, err := st.c.ExportScan(ctx, in.ScanID, nessus.ExportOptions{Format: format, HistoryID: max(in.HistoryID, 0), Dir: st.exportDir})
 	if errors.Is(err, nessus.ErrExportFailed) {
 		return nil, exportOut{}, fmt.Errorf("the scanner couldn't prepare the export of scan %d. Try again, or export it from the web UI", in.ScanID)

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -297,5 +298,34 @@ func TestCacheReloadsChangedFiles(t *testing.T) {
 		if want := []int{3, 2}[i]; out.Hosts != want {
 			t.Errorf("round %d: hosts %d, want %d", i, out.Hosts, want)
 		}
+	}
+}
+
+// A link to a network share or device path is refused before it's followed, so the
+// share is never contacted. Only Windows has these paths, and creating a link may need
+// privileges. The links point at a named-pipe path, which the server refuses like a
+// share: Windows' os.Symlink stats its target, and a share would make it wait on the
+// network.
+func TestSymlinkToShareIsRefused(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("network paths are Windows paths")
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "report.nessus")
+	if err := os.Symlink(`\\.\pipe\nessus-mcp-test\report.nessus`, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	linkedDir := filepath.Join(dir, "reports")
+	if err := os.Symlink(`\\.\pipe\nessus-mcp-test`, linkedDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	cs := client(t, ReportOptions{})
+	for _, p := range []string{link, filepath.Join(linkedDir, "week1.nessus")} {
+		if msg := call(t, cs, "report_summary", map[string]any{"path": p}, nil); !strings.Contains(msg, "network") {
+			t.Errorf("%s: %q", p, msg)
+		}
+	}
+	if msg := call(t, cs, "report_list", map[string]any{"dir": linkedDir}, nil); !strings.Contains(msg, "network") {
+		t.Errorf("report_list: %q", msg)
 	}
 }

@@ -17,13 +17,14 @@ Support. Report problems in this repository's issues.
 Releases are on the [releases page](https://github.com/lanz/nessus-mcp/releases), with a
 `SHA256SUMS` file, an SBOM of the released binaries, and build provenance attestations
 for every file (`gh attestation verify FILE --repo lanz/nessus-mcp`). The archives are
-reproducible: building the same tag with the Go version a binary records
-(`go version -m`) makes the same files.
+reproducible: running `scripts/build-release.sh TAG` on the tag's commit, with GNU tar and
+the Go version a binary records (`go version -m`), makes the same files.
 
 - **Claude Desktop extension.** Download `nessus-mcp_<version>.mcpb` and open it, or
-  drag it onto **Settings > Extensions**. Claude Desktop asks for the scanner's URL,
-  the API keys, and the folders, or the name of a [profile](#profiles); every setting is
-  optional, and with the scanner's left empty, it uses the default profile. It holds a
+  drag it onto **Settings > Extensions**. Claude Desktop asks for the name of a
+  [profile](#profiles), or for the scanner's URL, API keys, and CA certificate (or to skip
+  certificate verification), and for a report folder and an export folder. Every setting
+  is optional; with the profile and the scanner's URL empty, it uses the default profile. It holds a
   universal macOS binary and Windows and Linux (x64) binaries. The write tools come only
   from a profile that turns them on (`setup -allow-writes`).
 - **A binary.** Download the archive for your platform (macOS, Linux, or Windows; x64
@@ -101,8 +102,9 @@ On Nessus Manager, three more tools cover its scanners and agents:
 On Nessus 10.12 and later, listing agents and agent groups needs an administrator.
 
 Every scanner tool is read-only except `scan_export`, which writes a local file. The scan
-itself isn't changed. The server never returns a scan's policy settings or the scanner's
-license details, keys, or tokens, which the API mixes into its responses. Those settings can include
+itself isn't changed. The server never returns a scan's policy settings, or the license's
+activation code, keys, or tokens, which the API mixes into its responses; `server_status`
+reports only the edition and which license features are on. Policy settings can include
 credentials, such as SNMP community strings, which come back in plain text.
 
 ### Finding the scans that target a host
@@ -113,12 +115,13 @@ first (200 by default, up to 2,000 with `max_scans`). It returns only the target
 matched, never other settings. Each match says how it relates to the query: `exact`,
 `contains` (a CIDR or range that includes it), `within` (part of the range you asked
 about), or `overlaps`. Host names match exactly, or as `possible` when the short names
-agree and one side has no domain.
+agree and one side has no domain, or `possible-mask` when a scan target is a host name
+with a mask (`www.example.com/24`), whose network depends on DNS.
 
 - **Nothing is resolved through DNS.** An address matches only targets written as
   addresses, and a host name only targets written as host names. Search for both.
 - **Scans it can't check are listed under `not_checked`, with the reason:** an uploaded
-  target file, target groups, an agent scan, host-name targets when you searched by
+  target file, asset lists, target groups, tag targets, an agent scan, host-name targets when you searched by
   address, link6 discovery, targets it couldn't parse, or settings the API user isn't
   allowed to read. "Not checked" means it might target the host, not that it doesn't.
 - Accepted target formats are the ones Nessus accepts: addresses, CIDR blocks, netmasks,
@@ -132,7 +135,7 @@ Prompts appear as slash commands in clients that support them. Each points the m
 | Prompt | Arguments | What it does |
 |---|---|---|
 | `triage-scan` | `scan`: a scan ID, or a `.nessus` file | A prioritized list of what to fix first, on which hosts, and why |
-| `what-changed` | `before` and `after`: two `.nessus` files, or a scan ID alone to compare its last two runs | The new, fixed, and still-open findings |
+| `what-changed` | `before` and `after`: two `.nessus` files, or a scan ID alone to compare its last two runs (which needs an export folder, since the runs are exported to compare them) | The new, fixed, and still-open findings |
 | `stale-agents` | `days` (default 7) | Nessus Manager only: the agents that haven't connected for that long, by group and platform |
 
 ## Write tools (Nessus Manager)
@@ -145,9 +148,13 @@ nessus-mcp setup -profile lab -allow-writes "10.20.0.0/16, *.lab.example.com"
 nessus-mcp setup -profile lab -no-writes          # off again
 ```
 
-`setup` also asks about them when you run it in a terminal. Every MCP client that uses the
-profile then gets them, with nothing to change in its settings, and `doctor` says whether
-they're on, and for which targets. Without a profile, turn them on with
+`setup` also asks about them when you run it in a terminal, and asks for the profile's
+other settings again too: Enter keeps each saved answer. Every MCP client that uses the
+profile gets them the next time it starts the server, with nothing to change in its
+settings, and `doctor` says whether they're on, and for which targets. `-no-writes` turns
+off the profile's write settings; `NESSUS_MCP_ENABLE_WRITES` in a client's own
+environment could still turn them on, except in the Claude Desktop extension, which
+empties it. Without a profile, turn them on with
 `NESSUS_MCP_ENABLE_WRITES` and `NESSUS_MCP_ALLOWED_TARGETS` in the client's settings (see
 [Connecting to a scanner](#connecting-to-a-scanner)).
 
@@ -164,12 +171,15 @@ from scanned hosts, which could try to steer an assistant into acting on it.
 | `scan_pause`, `scan_resume` | Pauses or resumes a running scan |
 | `scan_stop` | Stops a scan early (marked destructive: the run ends with partial results) |
 
-Every call passes three checks:
+Every call passes these checks:
 
-1. **Target allowlist.** Every target must be inside `NESSUS_MCP_ALLOWED_TARGETS`.
+1. **Target allowlist.** Every call that sends scan traffic (`scan_create`, `scan_launch`,
+   and `scan_resume`) must have every target inside the allowlist (`NESSUS_MCP_ALLOWED_TARGETS`,
+   or the profile's `allowed_targets`). Pausing and stopping send none, so they aren't checked.
    - Entries can be IPs, CIDR blocks, ranges (`192.0.2.1-192.0.2.20` or `192.0.2.1-20`),
      octet ranges (`192.0.2-3.1-20`, `192.0.2/3.1-20`, or `192.0.2.*`), host names, and
-     `*.domain` wildcards for subdomains, separated by commas, semicolons, or spaces. En and
+     `*.domain` wildcards for subdomains (`*.lab.example.com` matches
+     `web.lab.example.com`, not `lab.example.com` itself), separated by commas, semicolons, or spaces. En and
      em dashes count as hyphens, so a pasted range works.
    - Anything the server can't parse is refused. `setup` asks again for targets it can't
      read, and shows how it read ones in another form, such as an octet range, before
@@ -177,7 +187,7 @@ Every call passes three checks:
    - A scan's configured targets are read from the scan editor, because a scan that
      has never run doesn't report them anywhere else.
    - A scan whose targets can't all be checked is refused: uploaded target files, target
-       groups, tag targets, agent scans, and any other source of targets the server doesn't
+     groups, tag targets, agent scans, and any other source of targets the server doesn't
      recognize. Launch those from the web UI, or pass `alt_targets`. Agent scans are
      refused even with `alt_targets`, since their agents scan their own hosts.
    - An empty target, such as an empty `alt_targets` entry, is refused.
@@ -202,7 +212,9 @@ Every call passes three checks:
      asking you before it runs a tool, which most do for tools that aren't read-only.
    - The plan shows the targets as they are when you confirm. Another Nessus user could
      still edit the scan in the moment between the check and the launch.
-3. **Audit log.** Every call is appended to the audit log as a JSON line: refused,
+3. **Audit log.** Every call that gets past its arguments is appended to the audit log
+   as a JSON line (a call with a missing argument or an invalid scan ID, or one the
+   scanner fails to answer before anything is checked, isn't): refused,
    dry run, declined, changed, attempt (written before the action, with the plan the
    user approved), done, or failed. Refusals are recorded whether they come from the
    allowlist or earlier, such as a scan in the wrong state or a template that isn't a
@@ -237,8 +249,9 @@ asking.
 `nessus-mcp config` prints the settings for Claude Code, Claude Desktop, VS Code,
 Cursor, Devin Desktop, Gemini CLI, and Codex, ready to paste, with the binary's path
 filled in. It only prints, and never edits a client's files. With a saved profile, the
-settings hold no scanner settings at all. Without one, they hold the scanner's URL
-(from `NESSUS_URL`) and placeholder keys: replace `YOUR_ACCESS_KEY` and
+settings hold no scanner settings at all. Without one, they hold the scanner's URL (from
+`NESSUS_URL`, or `https://localhost:8834` when it isn't set), its CA bundle and
+`NESSUS_INSECURE` when they're set, and placeholder keys: replace `YOUR_ACCESS_KEY` and
 `YOUR_SECRET_KEY` with your own. `-client NAME` prints one client's settings.
 
 Then `nessus-mcp doctor` checks the same settings the server will use: the scanner's
@@ -267,7 +280,7 @@ Desktop's `claude_desktop_config.json`:
 Or with Claude Code:
 
 ```bash
-claude mcp add nessus --env NESSUS_MCP_REPORT_DIRS=/home/me/nessus-reports -- /path/to/nessus-mcp
+claude mcp add --scope user nessus -e NESSUS_MCP_REPORT_DIRS=/home/me/nessus-reports -- /path/to/nessus-mcp
 ```
 
 Other clients (Cursor, VS Code, Codex, Gemini CLI) take the same command and environment
@@ -279,7 +292,9 @@ in their own MCP configuration.
 when it isn't given), in `nessus-mcp/config.json` in your settings folder:
 `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `~/.config` on
 Linux. `NESSUS_MCP_CONFIG` names another file. The file holds the API keys, so it's
-written readable only by you; `doctor` warns if that changes. Run `setup` again with
+written readable only by you: on macOS and Linux with owner-only permissions, which
+`doctor` warns about if they change, and on Windows by the permissions of your
+`%APPDATA%` folder. Run `setup` again with
 the same profile to change it: Enter keeps each saved answer.
 
 ```bash
@@ -320,7 +335,7 @@ profile, add these to the server's environment:
 
 | Variable | Meaning |
 |---|---|
-| `NESSUS_URL` | The scanner, for example `https://nessus.example.com:8834` |
+| `NESSUS_URL` | The scanner, for example `https://nessus.example.com:8834`. It must use `https`, with no query or user name |
 | `NESSUS_ACCESS_KEY`, `NESSUS_SECRET_KEY` | An API key pair. Generate one under **Settings > My Account > API Keys**. Regenerating it invalidates the old pair |
 | `NESSUS_CA_BUNDLE` | A PEM file of CA certificates to trust for the scanner |
 | `NESSUS_INSECURE` | `true` skips certificate verification. Avoid it outside a lab |
@@ -364,7 +379,7 @@ settings, so the API keys never pass through a proxy, and it never follows redir
 |---|---|---|
 | `manager` | Nessus Manager | Offered. Write tools too, when enabled |
 | `scan-api` | Professional or Expert whose license includes the scan API | Offered |
-| `restricted` | The license doesn't include the scan API. This is common on Professional and Expert | None. Export scans from the web UI and use the report tools |
+| `restricted` | The license doesn't include the scan API. This is common on Professional and Expert | The plugin and policy tools only. Export scans from the web UI and use the report tools |
 | `unavailable` | A scanner is configured but hasn't answered, or can't be used: rejected keys, a TLS certificate that isn't trusted or doesn't match, or an answer that isn't from Nessus | Unreachable (network, DNS, timeout, or the scanner starting up): every tool the settings could allow, marked "Not available yet" (see below). Can't be used: none until the settings are fixed and the server restarts |
 | `offline` | No scanner is configured | None |
 
@@ -387,13 +402,13 @@ show the change in the next one.
   a proxy, and it never follows redirects.
 - **No telemetry.** It sends nothing anywhere else: no usage reports and no update
   checks.
-- **Requests.** Each request has a 60-second timeout. Reads are retried up to 3 times
-  on rate limits, gateway errors, and transient network errors, honoring
-  `Retry-After` up to 30 seconds; writes are never retried.
-  JSON responses are limited to 64 MiB, and exports to 4 GB.
+- **Requests.** Each request has a 60-second timeout, except exports, which have 10
+  minutes to be prepared and downloaded. Reads are retried up to 3 times on rate limits,
+  gateway errors, and transient network errors, honoring `Retry-After` up to 30 seconds;
+  writes are never retried. JSON responses are limited to 64 MiB, and exports to 4 GiB.
 - **What it stores.** Nothing, unless you ask: `scan_export` writes files to the export
   folder (owner-only permissions on macOS and Linux; on Windows, the folder's own
-  permissions apply), one export at a time and never over another file, and the write
+  permissions apply), one export at a time, at most 20 an hour, and never over another file, and the write
   tools append to their audit log.
 - **Scan content is untrusted.** Plugin output, banners, and host names come from the
   scanned hosts. The tools return them as data, and the prompts remind the model never
@@ -406,7 +421,7 @@ show the change in the next one.
   server never works around that: export scans from the web UI, and use the report
   tools.
 - **One scanner per server.** Each instance reads one scanner's settings. For another,
-  start a second instance with `-env-prefix`.
+  start a second instance with `-profile NAME` (or `-env-prefix`).
 - **The license is read once.** A change to the scanner's license needs a restart. A
   scanner that wasn't reachable when the server started is checked again until it
   answers (see [Commands](#commands), under **Modes**), but one whose certificate isn't
@@ -447,14 +462,17 @@ and the container image's binaries into `dist/`.
 ## Development
 
 ```bash
+gofmt -l .                            # lists files that need formatting
+go mod tidy -diff
 go vet ./...
-go test -race ./...
+go test -race ./...                   # -race needs cgo; CI runs it on Linux and macOS
 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 scripts/build-release.sh v0.0.0-dev   # cross-compile every release target into dist/
 ```
 
-CI runs the same checks on every pull request.
+CI runs the same checks on every pull request, builds the release files twice to check
+they're reproducible, and checks the extension's manifest and the container image.
 
 The project's images are in `docs/images/`: `icon.png` is the icon (the extension bundles it, and the MCP Registry entry links to it; `internal/server/icon.png` is a 128-pixel copy the server sends to clients), and `social-preview.png` is the banner at the top of this README and the repository's link preview, which is set by hand under **Settings > Social preview**.
 

@@ -8,6 +8,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -272,6 +274,37 @@ func TestScannerKeysRejectedNotWaiting(t *testing.T) {
 	cs := scannerSession(t, sc)
 	if tools := toolList(t, cs); len(tools) != 1 {
 		t.Errorf("tools: %v", tools)
+	}
+}
+
+// A write's confirmation still counts when the scanner answers between the dry run and
+// the confirm call, which registers the tools again.
+func TestConfirmAcrossScannerAnswering(t *testing.T) {
+	ws := newWriteScanner(t, "manager")
+	up := &atomic.Bool{}
+	target, err := url.Parse(ws.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = ws.srv.Client().Transport
+	gate := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gate.Close)
+	sc, cs, _ := waitingSession(t, gate, enabledWrites(t, lab))
+
+	up.Store(true)
+	var out writeOut
+	if msg := confirmCall(t, cs, "scan_pause", map[string]any{"scan_id": 14}, &out); msg != "" || !out.Done {
+		t.Fatalf("pause after the scanner answered: %q %+v", msg, out)
+	}
+	if sc.Waiting() || len(ws.postsTo("/scans/14/pause")) != 1 {
+		t.Errorf("waiting %v, pause requests %d", sc.Waiting(), len(ws.postsTo("/scans/14/pause")))
 	}
 }
 

@@ -41,7 +41,7 @@ func registerWriteTools(r *registrar) {
 		sc.Writes.Err != nil || sc.Writes.Allow.Empty() || sc.Writes.Audit == nil {
 		return
 	}
-	wt := &writeTools{c: sc.Client, allow: sc.Writes.Allow, audit: sc.Writes.Audit, approvals: newApprovals()}
+	wt := &writeTools{c: sc.Client, allow: sc.Writes.Allow, audit: sc.Writes.Audit, approvals: sc.writeApprovals()}
 	f, tr := false, true
 	write := func(title string, destructive bool) *mcp.ToolAnnotations {
 		d := f

@@ -52,6 +52,20 @@ type Scanner struct {
 	lastTry time.Time
 	// checking allows one check of a waiting scanner at a time.
 	checking sync.Mutex
+	// approvals holds the write tools' confirmations. It's kept when the tools are
+	// registered again, as when the scanner first answers, so a dry run's token, or a
+	// prompt's answer, still counts after that.
+	approvals *approvals
+}
+
+// writeApprovals returns the write tools' confirmations, the same each time.
+func (sc *Scanner) writeApprovals() *approvals {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.approvals == nil {
+		sc.approvals = newApprovals()
+	}
+	return sc.approvals
 }
 
 // defaultRetryEvery is how often a scanner that didn't answer at startup is checked

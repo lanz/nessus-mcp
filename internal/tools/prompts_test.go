@@ -17,9 +17,20 @@ import (
 
 // promptSession connects to a server with the prompts for an edition, or for no scanner
 // when edition is empty.
+// promptSession connects to the prompts for a scanner of this edition; with the scan
+// API, it has an export folder, so scan_export is offered.
 func promptSession(t *testing.T, edition string, scanAPI bool) *mcp.ClientSession {
 	t.Helper()
-	sc := &Scanner{}
+	exportDir := ""
+	if scanAPI {
+		exportDir = t.TempDir()
+	}
+	return promptSessionWith(t, edition, scanAPI, exportDir)
+}
+
+func promptSessionWith(t *testing.T, edition string, scanAPI bool, exportDir string) *mcp.ClientSession {
+	t.Helper()
+	sc := &Scanner{ExportDir: exportDir}
 	if edition != "" {
 		srv := fullScanner(t, edition, scanAPI)
 		c, err := nessus.New(nessus.Config{URL: srv.URL, AccessKey: "a", SecretKey: "b", Insecure: true, Retries: -1})
@@ -97,7 +108,8 @@ func TestPromptText(t *testing.T) {
 		{manager, "triage-scan", map[string]string{"scan": "week1.nessus"}, []string{"report_summary", "week1.nessus"}},
 		{restricted, "triage-scan", map[string]string{"scan": "12"}, []string{"report_summary"}},
 		{manager, "what-changed", map[string]string{"before": "a.nessus", "after": "b.nessus"}, []string{"report_compare", "a.nessus", "b.nessus"}},
-		{manager, "what-changed", map[string]string{"before": "12"}, []string{"scan_export", "history_id"}},
+		{manager, "what-changed", map[string]string{"before": "12"}, []string{"scan_export", "history_id", "report_findings on the later export"}},
+		{manager, "what-changed", map[string]string{"before": "a.nessus", "after": "b.nessus"}, []string{"report_findings on b.nessus", "min_severity high"}},
 		{manager, "stale-agents", nil, []string{"not_seen_days 7", "agent_group_list"}},
 		{manager, "stale-agents", map[string]string{"days": "30"}, []string{"not_seen_days 30"}},
 	} {
@@ -112,6 +124,7 @@ func TestPromptText(t *testing.T) {
 			}
 		}
 	}
+	noExport := promptSessionWith(t, "manager", true, "")
 	for _, c := range []struct {
 		cs   *mcp.ClientSession
 		name string
@@ -119,6 +132,8 @@ func TestPromptText(t *testing.T) {
 	}{
 		{manager, "triage-scan", map[string]string{"scan": " "}},
 		{restricted, "what-changed", map[string]string{"before": "12"}},
+		// A scan ID without an export folder: scan_export isn't offered.
+		{noExport, "what-changed", map[string]string{"before": "12"}},
 		{manager, "stale-agents", map[string]string{"days": "0"}},
 		{manager, "stale-agents", map[string]string{"days": "soon"}},
 	} {

@@ -472,8 +472,14 @@ func TestSetupFolders(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
+	// The export folder is shown as its real path, with symbolic links (macOS's /var is
+	// /private/var) and Windows short names (RUNNER~1) resolved.
+	realExports, err := filepath.EvalSymlinks(exports)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"isn't a folder", "Created " + reports, "inside", "Created " + exports,
-		"✓ report folders: " + reports, "✓ export folder: " + exports} {
+		"✓ report folders: " + reports, "✓ export folder: " + realExports} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q:\n%s", want, out)
 		}
@@ -483,7 +489,7 @@ func TestSetupFolders(t *testing.T) {
 		t.Errorf("saved %+v", p)
 	}
 	_, out, _ = runCmd(t, env, "doctor")
-	if !strings.Contains(out, "✓ report folder: "+reports) || !strings.Contains(out, "✓ export folder: "+exports) {
+	if !strings.Contains(out, "✓ report folder: "+reports) || !strings.Contains(out, "✓ export folder: "+realExports) {
 		t.Errorf("doctor:\n%s", out)
 	}
 	// The profile's folders win over the environment's, as its other settings do.

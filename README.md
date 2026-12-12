@@ -187,18 +187,25 @@ Every call passes three checks:
    - IPv6 addresses with a zone (`fe80::1%eth0`) are refused, in targets and in the
      allowlist, since the text after the `%` isn't checked.
 2. **Confirmation.** Clients that can show prompts get a confirmation question on every
-   call, and the answer counts only for the plan it was asked about: if the scan changes
-   meanwhile, nothing is done. Without prompts, the first call returns a dry run with the
-   plan and a `confirm_token`, and the action happens only when the call is repeated with
-   `confirm: true` and that token, which works once, for the same plan, for 10 minutes.
+   call, and the answer counts once, for 10 minutes, and only for the plan it was asked
+   about: if the scan changes meanwhile, nothing is done. Without prompts, the first call
+   returns a dry run with the plan and a `confirm_token`, and the action happens only when
+   the call is repeated with `confirm: true` and that token, which works once, for the
+   same plan, for 10 minutes.
+   - A plan covers everything the action depends on: the targets, `scan_create`'s
+     description and folder, and the scan's settings, so editing its policy or
+     credentials after the plan was shown needs a new confirmation.
    - The model handles the token, so without prompts the real safeguard is the client
      asking you before it runs a tool, which most do for tools that aren't read-only.
    - The plan shows the targets as they are when you confirm. Another Nessus user could
      still edit the scan in the moment between the check and the launch.
 3. **Audit log.** Every call is appended to the audit log as a JSON line: refused,
-   dry run, declined, changed, attempt (written before the action), done, or failed. If
-   the attempt can't be written, nothing is changed. If the action succeeds but its
-   record can't be written afterwards, the tool says so in a warning.
+   dry run, declined, changed, attempt (written before the action, with the plan the
+   user approved), done, or failed. Refusals are recorded whether they come from the
+   allowlist or earlier, such as a scan in the wrong state or a template that isn't a
+   network scan. If the attempt can't be written, nothing is changed. If the action
+   succeeds but its record can't be written afterwards, the tool says so in a warning,
+   and if it fails, its error says so.
 
 Deleting scans, users and API keys, changing settings, and restarting or updating the
 scanner aren't offered at all.

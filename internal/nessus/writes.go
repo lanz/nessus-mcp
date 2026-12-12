@@ -6,6 +6,9 @@ package nessus
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -116,6 +119,9 @@ type ScanTargets struct {
 	// IsAgent is set for an agent scan, whose agents scan their own hosts whatever its
 	// targets say, so alternative targets can't limit it either.
 	IsAgent bool
+	// Fingerprint identifies the scan's settings as the editor returned them, so a
+	// confirmation can be tied to them: any edit changes it.
+	Fingerprint string
 }
 
 // Targets reads a scan's configured targets. GET /scans/{id} doesn't show them for a scan
@@ -129,6 +135,10 @@ func (c *Client) Targets(ctx context.Context, scanID int) (*ScanTargets, error) 
 		return nil, err
 	}
 	t := &ScanTargets{IsAgent: ed.IsAgent}
+	if settings, err := json.Marshal(ed.Settings); err == nil {
+		sum := sha256.Sum256(settings)
+		t.Fingerprint = hex.EncodeToString(sum[:])
+	}
 	if ed.IsAgent {
 		t.Unverifiable = "it's an agent scan"
 	}

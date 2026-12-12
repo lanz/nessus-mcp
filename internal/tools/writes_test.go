@@ -525,3 +525,60 @@ func TestNoRelaunchWhileProcessing(t *testing.T) {
 		t.Errorf("launch while processing: %q", msg)
 	}
 }
+
+// A confirmation covers every argument: changing scan_create's description or folder
+// after the dry run needs a new one.
+func TestConfirmationCoversEveryArgument(t *testing.T) {
+	env := writeSession(t, "manager", enabledWrites(t, lab), nil)
+	args := map[string]any{"name": "Lab sweep", "template": "basic", "targets": "192.0.2.5", "description": "weekly"}
+	var plan writeOut
+	if msg := call(t, env.cs, "scan_create", args, &plan); msg != "" || !plan.DryRun {
+		t.Fatalf("dry run: %q %+v", msg, plan)
+	}
+	if !strings.Contains(plan.Plan, `"weekly"`) {
+		t.Errorf("the plan doesn't show the description: %q", plan.Plan)
+	}
+	for name, change := range map[string]map[string]any{"description": {"description": "daily"}, "folder": {"folder_id": 7}} {
+		again := map[string]any{"confirm": true, "confirm_token": plan.ConfirmToken}
+		for k, v := range args {
+			again[k] = v
+		}
+		for k, v := range change {
+			again[k] = v
+		}
+		var out writeOut
+		if msg := call(t, env.cs, "scan_create", again, &out); msg != "" || out.Done {
+			t.Errorf("another %s was created with the old confirmation: %q %+v", name, msg, out)
+		}
+		// Each attempt used the token up; get a fresh one for the next change.
+		if msg := call(t, env.cs, "scan_create", args, &plan); msg != "" {
+			t.Fatal(msg)
+		}
+	}
+	if posts := env.ws.postsTo("/scans"); len(posts) != 0 {
+		t.Errorf("created: %+v", posts)
+	}
+}
+
+// Refusals before the confirmation step are recorded in the audit log too.
+func TestEarlyRefusalsAreAudited(t *testing.T) {
+	env := writeSession(t, "manager", enabledWrites(t, lab), nil)
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"scan_launch", map[string]any{"scan_id": 14}},                              // running
+		{"scan_pause", map[string]any{"scan_id": 15}},                               // paused, not running
+		{"scan_launch", map[string]any{"scan_id": 12, "alt_targets": []string{""}}}, // an empty entry
+		{"scan_create", map[string]any{"name": "x", "template": "agent_basic", "targets": "192.0.2.5"}},
+	} {
+		if msg := call(t, env.cs, c.tool, c.args, nil); msg == "" {
+			t.Errorf("%s %v wasn't refused", c.tool, c.args)
+		}
+	}
+	got := auditOutcomes(t, env.audit)
+	want := []string{"scan_launch:refused", "scan_pause:refused", "scan_launch:refused", "scan_create:refused"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("audit log %v, want %v", got, want)
+	}
+}

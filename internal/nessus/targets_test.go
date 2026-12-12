@@ -60,3 +60,24 @@ func TestTargetsNestedInputs(t *testing.T) {
 		}
 	}
 }
+
+// The fingerprint follows the scan's settings, whatever order the editor lists them in.
+func TestTargetsFingerprint(t *testing.T) {
+	fingerprint := func(body string) string {
+		t.Helper()
+		srv := scanner(t, map[string]http.HandlerFunc{"GET /editor/scan/7": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}})
+		got, err := newClient(t, srv, nil).Targets(context.Background(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Fingerprint
+	}
+	a := fingerprint(`{"settings": {"basic": {"inputs": [{"id": "text_targets", "default": "192.0.2.5"}]}, "discovery": {"x": 1}}}`)
+	b := fingerprint(`{"settings": {"discovery": {"x": 1}, "basic": {"inputs": [{"id": "text_targets", "default": "192.0.2.5"}]}}}`)
+	c := fingerprint(`{"settings": {"basic": {"inputs": [{"id": "text_targets", "default": "192.0.2.5"}]}, "discovery": {"x": 2}}}`)
+	if a == "" || a != b || a == c {
+		t.Errorf("fingerprints %q, %q, %q", a, b, c)
+	}
+}

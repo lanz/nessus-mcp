@@ -112,6 +112,9 @@ type ScanTargets struct {
 	// TextInput is false when the editor has no text target field at all, as for imported
 	// scan results, which have no configured targets.
 	TextInput bool
+	// IsAgent is set for an agent scan, whose agents scan their own hosts whatever its
+	// targets say, so alternative targets can't limit it either.
+	IsAgent bool
 }
 
 // Targets reads a scan's configured targets. GET /scans/{id} doesn't show them for a scan
@@ -129,7 +132,7 @@ func (c *Client) Targets(ctx context.Context, scanID int) (*ScanTargets, error) 
 	if err := c.Get(ctx, fmt.Sprintf("editor/scan/%d", scanID), nil, &ed); err != nil {
 		return nil, err
 	}
-	t := &ScanTargets{}
+	t := &ScanTargets{IsAgent: ed.IsAgent}
 	if ed.IsAgent {
 		t.Unverifiable = "it's an agent scan"
 	}

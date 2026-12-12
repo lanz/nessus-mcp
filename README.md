@@ -176,7 +176,8 @@ Every call passes three checks:
      has never run doesn't report them anywhere else.
    - A scan whose targets can't all be checked is refused: uploaded target files, target
      groups, tag targets, agent scans, and any other source of targets the server doesn't
-   recognize. Launch those from the web UI, or pass `alt_targets`.
+   recognize. Launch those from the web UI, or pass `alt_targets`. Agent scans are
+   refused even with `alt_targets`, since their agents scan their own hosts.
    - An empty target, such as an empty `alt_targets` entry, is refused.
    - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`) are refused; write them as IPv4.
    - Resuming a scan re-checks its configured targets (not the `alt_targets` of the run

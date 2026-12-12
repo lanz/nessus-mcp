@@ -36,3 +36,27 @@ func TestTargetsRefuseOtherSources(t *testing.T) {
 		}
 	}
 }
+
+// Inputs nested in the editor's groups and sections are read too, so a source of
+// targets there is refused like one at the top level.
+func TestTargetsNestedInputs(t *testing.T) {
+	for name, body := range map[string]string{
+		"in a group": `{"settings": {"basic": {"inputs": [{"id": "text_targets", "default": "192.0.2.5"}],
+			"groups": [{"name": "g", "inputs": [{"id": "file_targets", "default": "list.txt"}]}]}}}`,
+		"in a group's section": `{"settings": {"basic": {"inputs": [{"id": "text_targets", "default": "192.0.2.5"}],
+			"groups": [{"name": "g", "sections": [{"name": "s", "inputs": [{"id": "target_groups", "default": [3]}]}]}]}}}`,
+		"text in a group": `{"settings": {"basic": {"groups": [{"inputs": [{"id": "text_targets", "default": "192.0.2.5"},
+			{"id": "tag_targets", "default": ["os:linux"]}]}]}}}`,
+	} {
+		srv := scanner(t, map[string]http.HandlerFunc{"GET /editor/scan/7": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}})
+		got, err := newClient(t, srv, nil).Targets(context.Background(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Text != "192.0.2.5" || !got.TextInput || got.Unverifiable == "" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}

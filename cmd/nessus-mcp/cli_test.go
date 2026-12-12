@@ -97,14 +97,14 @@ func TestConfig(t *testing.T) {
 	fakeExecutable(t, bin)
 	env := map[string]string{
 		"LAB_URL": "https://lab.example:8834", "LAB_ACCESS_KEY": "real-access", "LAB_SECRET_KEY": "real-secret",
-		"NESSUS_MCP_REPORT_DIRS": "/reports",
+		"NESSUS_MCP_REPORT_DIRS": "/reports", "NESSUS_MCP_EXPORT_DIR": "/reports/exports",
 	}
 	code, out, errOut := runCmd(t, env, "config", "-env-prefix", "LAB")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	for _, w := range []string{"https://lab.example:8834", accessKeyPlaceholder, secretKeyPlaceholder, "NESSUS_MCP_REPORT_DIRS",
-		"claude mcp add", "[mcp_servers.nessus]", "\"servers\""} {
+		"NESSUS_MCP_EXPORT_DIR", "claude mcp add", "[mcp_servers.nessus]", "\"servers\""} {
 		if !strings.Contains(out, w) {
 			t.Errorf("lacks %q", w)
 		}
@@ -148,6 +148,13 @@ func TestTomlAndShellQuoting(t *testing.T) {
 	}
 	if got := shellQuote("plain"); got != "plain" {
 		t.Errorf("shellQuote = %s", got)
+	}
+	// A single quote inside single quotes, for each shell.
+	if got := quoteFor(`/it's/$HOME`, false); got != `'/it'\''s/$HOME'` {
+		t.Errorf("POSIX: %s", got)
+	}
+	if got := quoteFor(`C:/it's/$HOME`, true); got != `'C:/it''s/$HOME'` {
+		t.Errorf("PowerShell: %s", got)
 	}
 }
 

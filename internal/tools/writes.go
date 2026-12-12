@@ -309,6 +309,20 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 			}
 		}
 		targets = strings.Join(in.AltTargets, ", ")
+		// alt_targets replaces a scan's own targets, but not its agents: an agent scan's
+		// agents scan their own hosts whatever the targets say.
+		configured, err := wt.c.Targets(ctx, in.ScanID)
+		if err != nil {
+			return nil, writeOut{}, scannerError(err, fmt.Sprintf("scan %d's configuration", in.ScanID))
+		}
+		if configured.IsAgent {
+			err := fmt.Errorf("scan %d is an agent scan: its agents scan their own hosts, which alt_targets can't limit or "+
+				"the allowlist check. Launch it from the web UI", in.ScanID)
+			if rerr := wt.record("scan_launch", in.ScanID, targets, "refused", err.Error()); rerr != nil {
+				return nil, writeOut{}, rerr
+			}
+			return nil, writeOut{}, err
+		}
 	} else {
 		var err error
 		if targets, err = wt.configuredTargets(ctx, "scan_launch", in.ScanID); err != nil {

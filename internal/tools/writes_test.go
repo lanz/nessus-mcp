@@ -378,6 +378,9 @@ func TestAllowlistRefusals(t *testing.T) {
 		{"scan_launch", map[string]any{"scan_id": 12, "alt_targets": []string{"203.0.113.9"}, "confirm": true}, "203.0.113.9"},
 		{"scan_launch", map[string]any{"scan_id": 13, "confirm": true}, "uploaded target file"},
 		{"scan_launch", map[string]any{"scan_id": 18, "confirm": true}, "agent scan"},
+		// alt_targets doesn't limit an agent scan, whose agents scan their own hosts.
+		{"scan_launch", map[string]any{"scan_id": 18, "alt_targets": []string{"192.0.2.5"}}, "agent scan"},
+		{"scan_launch", map[string]any{"scan_id": 18, "alt_targets": []string{"192.0.2.5"}, "confirm": true}, "agent scan"},
 		{"scan_resume", map[string]any{"scan_id": 17, "confirm": true}, "uploaded target file"},
 		{"scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{""}, "confirm": true}, "empty entry"},
 		{"scan_launch", map[string]any{"scan_id": 16, "alt_targets": []string{"192.0.2.9", " "}}, "empty entry"},

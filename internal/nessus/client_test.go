@@ -6,8 +6,11 @@ package nessus
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -398,6 +401,30 @@ func TestRole(t *testing.T) {
 	for perm, want := range map[int]string{0: "read-only", 16: "basic", 32: "standard", 64: "administrator", 128: "system administrator"} {
 		if got := Role(perm); got != want {
 			t.Errorf("Role(%d) = %q, want %q", perm, got, want)
+		}
+	}
+}
+
+func TestIsTransient(t *testing.T) {
+	notFound := &net.DNSError{Err: "no such host", Name: "nessus.lab", IsNotFound: true}
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"connection refused":         {connectionError("h", errors.New("connect: connection refused")), true},
+		"timeout":                    {connectionError("h", context.DeadlineExceeded), true},
+		"a name only a VPN resolves": {connectionError("h", notFound), true},
+		"untrusted certificate":      {connectionError("h", x509.UnknownAuthorityError{}), false},
+		"wrong host name":            {connectionError("h", x509.HostnameError{Certificate: &x509.Certificate{}, Host: "h"}), false},
+		"a redirect":                 {connectionError("h", errors.New("stopped after a redirect")), false},
+		"starting up":                {&Error{Status: http.StatusServiceUnavailable}, true},
+		"not Nessus":                 {&Error{Status: http.StatusNotFound}, false},
+		"rejected keys":              {ErrKeysRejected, false},
+		"no license details":         {errors.New("the scanner returned no license details"), false},
+		"wrapped":                    {fmt.Errorf("detect: %w", connectionError("h", notFound)), true},
+	} {
+		if got := IsTransient(c.err); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
 }

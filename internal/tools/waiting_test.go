@@ -308,6 +308,33 @@ func TestConfirmAcrossScannerAnswering(t *testing.T) {
 	}
 }
 
+// A problem that time won't fix, such as a certificate that isn't trusted, isn't waited
+// for: no tools are marked as not available yet, and the reason says what to fix.
+func TestScannerNotWaitingForPermanentErrors(t *testing.T) {
+	up := &atomic.Bool{}
+	up.Store(true)
+	srv := downScanner(t, "manager", up)
+	c, err := nessus.New(nessus.Config{URL: srv.URL, AccessKey: "a", SecretKey: "b", Retries: -1}) // verifying TLS
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := &Scanner{Client: c}
+	if sc.Caps, sc.DetectErr = nessus.Detect(context.Background(), c); sc.DetectErr == nil || nessus.IsTransient(sc.DetectErr) {
+		t.Fatalf("detect: %v", sc.DetectErr)
+	}
+	if sc.Waiting() {
+		t.Error("waiting for a certificate that isn't trusted")
+	}
+	cs := scannerSession(t, sc)
+	if tools := toolList(t, cs); len(tools) != 1 {
+		t.Errorf("tools: %v", tools)
+	}
+	if g := groupNamed(sc.groups(), "scan"); g.Available || !strings.Contains(g.Reason, "can't be used") ||
+		!strings.Contains(g.Reason, "isn't trusted") || strings.Contains(g.Reason, "VPN") {
+		t.Errorf("scan group: %+v", g)
+	}
+}
+
 func groupNamed(groups []toolGroup, name string) toolGroup {
 	for _, g := range groups {
 		if g.Name == name {

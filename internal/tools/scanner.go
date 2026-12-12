@@ -89,8 +89,9 @@ func (sc *Scanner) state() (*nessus.Capabilities, error) {
 }
 
 // Waiting reports whether a scanner is configured but hasn't answered, for a reason that
-// may pass, such as the network or a VPN. A configuration problem, or keys the scanner
-// rejected, won't pass without a restart.
+// may pass, such as the network, DNS, or a VPN, or the scanner starting up. A
+// configuration problem, keys the scanner rejected, a certificate it isn't trusted for,
+// or an answer that isn't from Nessus won't pass without a change and a restart.
 func (sc *Scanner) Waiting() bool {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -98,7 +99,7 @@ func (sc *Scanner) Waiting() bool {
 }
 
 func (sc *Scanner) waitingLocked() bool {
-	return sc.Client != nil && sc.ConfigErr == nil && sc.Caps == nil && !errors.Is(sc.DetectErr, nessus.ErrKeysRejected)
+	return sc.Client != nil && sc.ConfigErr == nil && sc.Caps == nil && (sc.DetectErr == nil || nessus.IsTransient(sc.DetectErr))
 }
 
 // effective returns the capabilities to offer tools for: the detected ones, or, while
@@ -212,6 +213,10 @@ func (sc *Scanner) ready(ctx context.Context, tool string) error {
 		if errors.Is(err, nessus.ErrKeysRejected) {
 			return fmt.Errorf("%w. Fix the keys and restart the server; see server_status", err)
 		}
+		if !nessus.IsTransient(err) {
+			return fmt.Errorf("the scanner at %s can't be used: %w. Fix the settings (`nessus-mcp doctor` checks them) "+
+				"and restart the server", sc.Client.Host(), err)
+		}
 		return fmt.Errorf("the scanner at %s isn't reachable: %w. Check the network or VPN, and try again; "+
 			"server_status checks it too", sc.Client.Host(), err)
 	}
@@ -261,8 +266,9 @@ func (sc *Scanner) check(ctx context.Context, force bool) error {
 				caps.Product, caps.Version, sc.Client.Host(), sc.Mode())
 		}
 		sc.refresh()
-	case errors.Is(err, nessus.ErrKeysRejected):
-		// The tools can't work until the keys are fixed, which takes a restart.
+	case !nessus.IsTransient(err):
+		// Rejected keys, or a certificate or answer that won't change by itself: the tools
+		// can't work until the settings are fixed, which takes a restart.
 		sc.refresh()
 	}
 	return err
@@ -407,12 +413,18 @@ func (sc *Scanner) groups() []toolGroup {
 		why = "no scanner is configured (set NESSUS_URL, NESSUS_ACCESS_KEY and NESSUS_SECRET_KEY)"
 	case caps == nil && errors.Is(detectErr, nessus.ErrKeysRejected):
 		why = "the scanner rejected the API keys; fix them and restart the server"
-	case caps == nil:
+	case caps == nil && sc.Waiting():
 		why = "the scanner hasn't answered (check the network or VPN). Its tools are listed as not available yet, and " +
 			"work once it answers: the server checks every 30 seconds, and on each call"
 		if detectErr != nil {
 			why += ". The last check: " + detectErr.Error()
 		}
+	case caps == nil:
+		why = "the scanner can't be used"
+		if detectErr != nil {
+			why += ": " + detectErr.Error()
+		}
+		why += ". Fix the settings (`nessus-mcp doctor` checks them) and restart the server"
 	}
 	if why != "" {
 		plugin.Reason, policy.Reason, manager.Reason, scan.Reason, export.Reason = why, why, why, why, why

@@ -15,8 +15,10 @@ Support. Report problems in this repository's issues.
 ## Install
 
 Releases are on the [releases page](https://github.com/lanz/nessus-mcp/releases), with a
-`SHA256SUMS` file, an SBOM, and build provenance attestations
-(`gh attestation verify FILE --repo lanz/nessus-mcp`).
+`SHA256SUMS` file, an SBOM of the released binaries, and build provenance attestations
+for every file (`gh attestation verify FILE --repo lanz/nessus-mcp`). The archives are
+reproducible: building the same tag with the Go version a binary records
+(`go version -m`) makes the same files.
 
 - **Claude Desktop extension.** Download `nessus-mcp_<version>.mcpb` and open it, or
   drag it onto **Settings > Extensions**. Claude Desktop asks for the scanner's URL,
@@ -175,11 +177,12 @@ Every call passes three checks:
    - A scan's configured targets are read from the scan editor, because a scan that
      has never run doesn't report them anywhere else.
    - A scan whose targets can't all be checked is refused: uploaded target files, target
-     groups, tag targets, agent scans, and any other source of targets the server doesn't
-   recognize. Launch those from the web UI, or pass `alt_targets`. Agent scans are
-   refused even with `alt_targets`, since their agents scan their own hosts.
+       groups, tag targets, agent scans, and any other source of targets the server doesn't
+     recognize. Launch those from the web UI, or pass `alt_targets`. Agent scans are
+     refused even with `alt_targets`, since their agents scan their own hosts.
    - An empty target, such as an empty `alt_targets` entry, is refused.
-   - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`) are refused; write them as IPv4.
+   - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`, or the NAT64 form
+     `64:ff9b::192.0.2.5`) are refused; write them as IPv4.
    - Resuming a scan re-checks its configured targets, and the targets the scanner reports
      for the paused run, when they differ. Both must be inside the allowlist.
    - Host names are matched by name. The server doesn't resolve them, so the allowlist
@@ -187,18 +190,25 @@ Every call passes three checks:
    - IPv6 addresses with a zone (`fe80::1%eth0`) are refused, in targets and in the
      allowlist, since the text after the `%` isn't checked.
 2. **Confirmation.** Clients that can show prompts get a confirmation question on every
-   call, and the answer counts only for the plan it was asked about: if the scan changes
-   meanwhile, nothing is done. Without prompts, the first call returns a dry run with the
-   plan and a `confirm_token`, and the action happens only when the call is repeated with
-   `confirm: true` and that token, which works once, for the same plan, for 10 minutes.
+   call, and the answer counts once, for 10 minutes, and only for the plan it was asked
+   about: if the scan changes meanwhile, nothing is done. Without prompts, the first call
+   returns a dry run with the plan and a `confirm_token`, and the action happens only when
+   the call is repeated with `confirm: true` and that token, which works once, for the
+   same plan, for 10 minutes.
+   - A plan covers everything the action depends on: the targets, `scan_create`'s
+     description and folder, and the scan's settings, so editing its policy or
+     credentials after the plan was shown needs a new confirmation.
    - The model handles the token, so without prompts the real safeguard is the client
      asking you before it runs a tool, which most do for tools that aren't read-only.
    - The plan shows the targets as they are when you confirm. Another Nessus user could
      still edit the scan in the moment between the check and the launch.
 3. **Audit log.** Every call is appended to the audit log as a JSON line: refused,
-   dry run, declined, changed, attempt (written before the action), done, or failed. If
-   the attempt can't be written, nothing is changed. If the action succeeds but its
-   record can't be written afterwards, the tool says so in a warning.
+   dry run, declined, changed, attempt (written before the action, with the plan the
+   user approved), done, or failed. Refusals are recorded whether they come from the
+   allowlist or earlier, such as a scan in the wrong state or a template that isn't a
+   network scan. If the attempt can't be written, nothing is changed. If the action
+   succeeds but its record can't be written afterwards, the tool says so in a warning,
+   and if it fails, its error says so.
 
 Deleting scans, users and API keys, changing settings, and restarting or updating the
 scanner aren't offered at all.

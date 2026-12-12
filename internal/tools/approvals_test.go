@@ -6,6 +6,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,13 +23,14 @@ func TestApprovals(t *testing.T) {
 	a := newApprovals()
 	now := time.Unix(1_800_000_000, 0)
 	a.now = func() time.Time { return now }
-	d := a.digest("scan_launch", 12, "192.0.2.5", "plan")
+	d := a.digest("scan_launch", 12, "192.0.2.5", "plan", "")
 	for _, other := range []string{
-		a.digest("scan_stop", 12, "192.0.2.5", "plan"),
-		a.digest("scan_launch", 13, "192.0.2.5", "plan"),
-		a.digest("scan_launch", 12, "192.0.2.6", "plan"),
-		a.digest("scan_launch", 12, "192.0.2.5", "another plan"),
-		newApprovals().digest("scan_launch", 12, "192.0.2.5", "plan"), // another server's key
+		a.digest("scan_stop", 12, "192.0.2.5", "plan", ""),
+		a.digest("scan_launch", 13, "192.0.2.5", "plan", ""),
+		a.digest("scan_launch", 12, "192.0.2.6", "plan", ""),
+		a.digest("scan_launch", 12, "192.0.2.5", "another plan", ""),
+		a.digest("scan_launch", 12, "192.0.2.5", "plan", "edited settings"),
+		newApprovals().digest("scan_launch", 12, "192.0.2.5", "plan", ""), // another server's key
 	} {
 		if other == d {
 			t.Error("two plans share a digest")
@@ -43,7 +45,7 @@ func TestApprovals(t *testing.T) {
 		t.Error("a token should work exactly once")
 	}
 	tok = a.issue(d)
-	if a.redeem(tok, a.digest("scan_launch", 12, "192.0.2.5", "another plan")) || a.redeem(tok, d) {
+	if a.redeem(tok, a.digest("scan_launch", 12, "192.0.2.5", "another plan", "")) || a.redeem(tok, d) {
 		t.Error("a wrong attempt should use the token up")
 	}
 	tok = a.issue(d)
@@ -63,20 +65,30 @@ func TestApprovals(t *testing.T) {
 	}
 }
 
-// A prompt's answer counts only for the plan it was asked about.
+// A prompt's answer counts once, and only for the plan it was asked about.
 func TestConfirmationIsForThePlanAsked(t *testing.T) {
 	wt := &writeTools{approvals: newApprovals()}
-	d := wt.approvals.digest("scan_launch", 12, "192.0.2.5", "plan")
+	d := wt.approvals.digest("scan_launch", 12, "192.0.2.5", "plan", "")
 	answer := func(state string) *mcp.CallToolRequest {
 		return &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
 			RequestState:   state,
 			InputResponses: mcp.InputResponseMap{confirmInput: &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}},
 		}}
 	}
-	if c := wt.confirmed(answer(d), d, "plan", false, ""); !c.proceed {
+	// The question carries a token for the plan, as its request state.
+	ask := wt.confirmed(&mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}, d, "plan", false, "")
+	if ask.proceed {
+		t.Fatalf("asked = %+v", ask)
+	}
+	state := wt.approvals.issue(d)
+	if c := wt.confirmed(answer(state), d, "plan", false, ""); !c.proceed {
 		t.Errorf("the plan's own answer = %+v", c)
 	}
-	for _, state := range []string{"", "other", wt.approvals.digest("scan_launch", 12, "192.0.2.5", "old plan")} {
+	if c := wt.confirmed(answer(state), d, "plan", false, ""); c.proceed || c.why != "changed" {
+		t.Errorf("a replayed answer = %+v", c)
+	}
+	oldPlan := wt.approvals.issue(wt.approvals.digest("scan_launch", 12, "192.0.2.5", "old plan", ""))
+	for _, state := range []string{"", "other", d, oldPlan} {
 		if c := wt.confirmed(answer(state), d, "plan", false, ""); c.proceed || c.why != "changed" {
 			t.Errorf("state %q = %+v", state, c)
 		}
@@ -106,8 +118,10 @@ func TestDoneWarnsWhenTheLogFails(t *testing.T) {
 	if err != nil || !strings.Contains(warning, "It was done") {
 		t.Errorf("done = %q, %v", warning, err)
 	}
+	// A failed action reports its failure, and that the failure couldn't be recorded.
 	failed := context.DeadlineExceeded
-	if warning, err := wt.done("scan_launch", 12, "192.0.2.5", failed); err != failed || warning != "" {
+	if warning, err := wt.done("scan_launch", 12, "192.0.2.5", failed); !errors.Is(err, failed) || warning != "" ||
+		!strings.Contains(err.Error(), "couldn't be recorded") {
 		t.Errorf("a failed action = %q, %v", warning, err)
 	}
 }

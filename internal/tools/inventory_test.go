@@ -155,6 +155,16 @@ func TestAgentList(t *testing.T) {
 	if msg := call(t, cs, "agent_list", map[string]any{"status": "sleeping"}, nil); !strings.Contains(msg, "online, offline, or initializing") {
 		t.Errorf("bad status: %q", msg)
 	}
+	// A huge not_seen_days would overflow the cutoff into the future and match every
+	// agent; it's refused.
+	if msg := call(t, cs, "agent_list", map[string]any{"not_seen_days": 200000}, nil); !strings.Contains(msg, "36500") {
+		t.Errorf("huge not_seen_days: %q", msg)
+	}
+	out = agentsOut{}
+	call(t, cs, "agent_list", map[string]any{"not_seen_days": 36500}, &out)
+	if len(out.Agents) != 1 || out.Agents[0].Name != "laptop-07" {
+		t.Errorf("not_seen_days 36500: %+v", out.Agents)
+	}
 }
 
 func TestAgentGroupList(t *testing.T) {

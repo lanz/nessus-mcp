@@ -321,6 +321,22 @@ func TestScanExport(t *testing.T) {
 	}
 }
 
+// scan_export has a limit an hour, so a loop of calls can't fill the disk.
+func TestScanExportLimit(t *testing.T) {
+	old := maxExportsPerHour
+	maxExportsPerHour = 2
+	t.Cleanup(func() { maxExportsPerHour = old })
+	cs := scanSession(t, "manager", true, t.TempDir())
+	for i := range 2 {
+		if msg := call(t, cs, "scan_export", map[string]any{"scan_id": 12}, nil); msg != "" {
+			t.Fatalf("export %d: %s", i+1, msg)
+		}
+	}
+	if msg := call(t, cs, "scan_export", map[string]any{"scan_id": 12}, nil); !strings.Contains(msg, "the limit") {
+		t.Errorf("the third export: %q", msg)
+	}
+}
+
 func TestExportDir(t *testing.T) {
 	reports := t.TempDir()
 	inside := filepath.Join(reports, "exports")

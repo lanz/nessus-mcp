@@ -25,19 +25,34 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           # Release binaries embed the standard library, so build with the newest patch
-          # release, not the go.mod minimum.
+          # release, not the go.mod minimum. Each binary records the Go version it was
+          # built with (go version -m), so a build can be reproduced with that version.
           go-version: stable
+          # A release builds from a clean cache, not one a branch's workflow wrote.
+          cache: false
       - run: go test ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - run: scripts/build-release.sh "$GITHUB_REF_NAME"
+      - name: Unpack the release files for the SBOM
+        # The SBOM describes what's published: every binary in the archives and the
+        # extension, which the SBOM tool reads the Go modules from, rather than the
+        # repository, whose test and CI dependencies aren't in any release file.
+        run: |
+          sbom="$RUNNER_TEMP/sbom"
+          mkdir -p "$sbom/mcpb"
+          for f in dist/*.tar.gz; do tar -xzf "$f" -C "$sbom"; done
+          for f in dist/*.zip; do unzip -q "$f" -d "$sbom"; done
+          unzip -q dist/*.mcpb -d "$sbom/mcpb"
       - name: SBOM
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
-          path: .
+          path: ${{ runner.temp }}/sbom
           format: spdx-json
           output-file: dist/nessus-mcp.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      - name: Add the SBOM to SHA256SUMS
+        run: (cd dist && sha256sum --text -- nessus-mcp.spdx.json >> SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -79,6 +94,8 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.mcpb
+            dist/SHA256SUMS
+            dist/nessus-mcp.spdx.json
       - name: Version
         id: version
         # A tag with a hyphen, such as v1.0.0-rc.1, is a prerelease: it gets a GitHub
@@ -109,6 +126,10 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "${files[@]}" "${flags[@]}"
           fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The BuildKit image that builds the release image, pinned like the actions,
+          # rather than the moving buildx-stable-1 tag.
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io

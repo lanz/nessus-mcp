@@ -343,6 +343,8 @@ func TestExtensionEnvironment(t *testing.T) {
 			"NESSUS_MCP_CONFIG": path, "NESSUS_PROFILE": profile, "NESSUS_URL": url, "NESSUS_ACCESS_KEY": "",
 			"NESSUS_SECRET_KEY": "", "NESSUS_CA_BUNDLE": "", "NESSUS_INSECURE": "", "NESSUS_MCP_REPORT_DIRS": "",
 			"NESSUS_MCP_EXPORT_DIR": "",
+			// The extension empties the write settings, so only a profile turns them on.
+			"NESSUS_MCP_ENABLE_WRITES": "", "NESSUS_MCP_ALLOWED_TARGETS": "", "NESSUS_MCP_AUDIT_LOG": "",
 		}
 		return func(k string) string { return env[k] }
 	}

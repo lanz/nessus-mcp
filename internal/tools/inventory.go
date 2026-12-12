@@ -28,6 +28,7 @@ const (
 	defaultFamilyPlugins = 200
 	maxFamilyPlugins     = 2000
 	defaultAgents        = 100
+	maxNotSeenDays       = 36500 // 100 years
 	maxAgentsOut         = 1000
 )
 
@@ -326,8 +327,10 @@ func (it *inventoryTools) agents(ctx context.Context, _ *mcp.CallToolRequest, in
 			return nil, agentsOut{}, fmt.Errorf("status must be online, offline, or initializing")
 		}
 	}
-	if in.NotSeenDays < 0 {
-		return nil, agentsOut{}, fmt.Errorf("not_seen_days must be 0 or more")
+	// The cap keeps the cutoff from overflowing time.Duration, which past about 106,000
+	// days would put it in the future and match every agent.
+	if in.NotSeenDays < 0 || in.NotSeenDays > maxNotSeenDays {
+		return nil, agentsOut{}, fmt.Errorf("not_seen_days must be from 0 to %d", maxNotSeenDays)
 	}
 	list, total, err := it.c.Agents(ctx)
 	if err != nil {
@@ -350,7 +353,9 @@ func (it *inventoryTools) agents(ctx context.Context, _ *mcp.CallToolRequest, in
 			continue
 		case name != "" && !strings.Contains(strings.ToLower(a.Name), name) && !strings.Contains(strings.ToLower(a.IP), name):
 			continue
-		case in.NotSeenDays > 0 && seen(a) > cutoff:
+		// An agent that never connected (seen 0) always counts, even with a cutoff before
+		// 1970.
+		case in.NotSeenDays > 0 && seen(a) != 0 && seen(a) > cutoff:
 			continue
 		}
 		out.Matched++
@@ -370,15 +375,19 @@ func (it *inventoryTools) agents(ctx context.Context, _ *mcp.CallToolRequest, in
 		}
 		out.Agents = append(out.Agents, row)
 	}
-	switch {
-	case total == 0:
-		out.Note = "No agents are linked to this manager."
-	case len(list) < total:
-		out.Note = fmt.Sprintf("The manager reports %d agents; only the first %d were read.", total, len(list))
-	case out.Matched > len(out.Agents):
-		out.Note = fmt.Sprintf("Showing %d of %d matching agents, least recently seen first; narrow the filters, or raise limit (at most %d).",
-			len(out.Agents), out.Matched, maxAgentsOut)
+	// Every note that applies, so a list cut short at both ends says so.
+	var notes []string
+	if total == 0 {
+		notes = append(notes, "No agents are linked to this manager.")
 	}
+	if len(list) < total {
+		notes = append(notes, fmt.Sprintf("The manager reports %d agents; only the first %d were read.", total, len(list)))
+	}
+	if out.Matched > len(out.Agents) {
+		notes = append(notes, fmt.Sprintf("Showing %d of %d matching agents, least recently seen first; narrow the filters, or raise limit (at most %d).",
+			len(out.Agents), out.Matched, maxAgentsOut))
+	}
+	out.Note = strings.Join(notes, " ")
 	return nil, out, nil
 }
 

@@ -113,15 +113,16 @@ type confirmation struct {
 // confirmed asks the user to approve plan. A client that can show prompts gets a
 // confirmation question (as an MCP input request, which works on every protocol version:
 // the SDK sends older clients an elicitation and re-runs the tool with the answer). The
-// question carries the plan's digest as its request state, so an answer counts only for
-// the plan it was asked about: the handler re-runs from scratch, and if the scan or its
-// targets changed in between, nothing is done. Without prompts, the first call
+// question carries a single-use token for the plan's digest as its request state, so an
+// answer counts once, for 10 minutes, and only for the plan it was asked about: the
+// handler re-runs from scratch, and if the scan or its targets changed in between, or the
+// answer is replayed, nothing is done. Without prompts, the first call
 // is a dry run that issues a single-use confirm_token for the plan, and the action
 // happens only when the call is repeated with confirm: true and that token.
 func (wt *writeTools) confirmed(req *mcp.CallToolRequest, digest, plan string, confirm bool, token string) confirmation {
 	if req != nil && req.Params != nil {
 		if resp, answered := req.Params.InputResponses[confirmInput]; answered {
-			if !sameDigest(req.Params.RequestState, digest) {
+			if !wt.approvals.redeem(req.Params.RequestState, digest) {
 				return confirmation{why: "changed"}
 			}
 			if r, ok := resp.(*mcp.ElicitResult); ok && r.Action == "accept" && r.Content["confirm"] == true {
@@ -130,7 +131,7 @@ func (wt *writeTools) confirmed(req *mcp.CallToolRequest, digest, plan string, c
 			return confirmation{why: "declined"}
 		}
 		if canPrompt(req) {
-			return confirmation{ask: &mcp.CallToolResult{RequestState: digest, InputRequests: mcp.InputRequestMap{
+			return confirmation{ask: &mcp.CallToolResult{RequestState: wt.approvals.issue(digest), InputRequests: mcp.InputRequestMap{
 				confirmInput: &mcp.ElicitParams{
 					Mode:    "form",
 					Message: plan + "\n\nProceed?",
@@ -167,11 +168,22 @@ func (wt *writeTools) record(tool string, scanID int, targets, outcome, detail s
 	return nil
 }
 
+// refuse records a refusal in the audit log, and returns its reason, or the audit log's
+// error when it can't be recorded.
+func (wt *writeTools) refuse(tool string, scanID int, targets string, err error) error {
+	if rerr := wt.record(tool, scanID, targets, "refused", err.Error()); rerr != nil {
+		return rerr
+	}
+	return err
+}
+
 // gate checks targets and asks for confirmation. It returns proceed=true when the action
 // should go ahead, once its attempt is in the audit log; otherwise res and out are what
 // the tool returns. hasTargets says the action sends scan traffic, so its targets are
 // always checked: an empty list is refused rather than taken as nothing to check.
-func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, hasTargets bool, targets, plan string, confirm bool, token string) (proceed bool, res *mcp.CallToolResult, out writeOut, err error) {
+// version is everything else the action depends on, beyond its targets and plan, so a
+// change to it invalidates a confirmation.
+func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, hasTargets bool, targets, plan, version string, confirm bool, token string) (proceed bool, res *mcp.CallToolResult, out writeOut, err error) {
 	if hasTargets {
 		if err := wt.allow.Check(targets); err != nil {
 			if rerr := wt.record(tool, scanID, targets, "refused", err.Error()); rerr != nil {
@@ -180,12 +192,13 @@ func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, ha
 			return false, nil, writeOut{}, err
 		}
 	}
-	digest := wt.approvals.digest(tool, scanID, targets, plan)
+	digest := wt.approvals.digest(tool, scanID, targets, plan, version)
 	c := wt.confirmed(req, digest, plan, confirm, token)
 	switch {
 	case c.proceed:
-		// Recorded before the action, so nothing happens that isn't logged.
-		if err := wt.record(tool, scanID, targets, "attempt", ""); err != nil {
+		// Recorded before the action, with the plan the user approved, so nothing happens
+		// that isn't logged.
+		if err := wt.record(tool, scanID, targets, "attempt", plan); err != nil {
 			return false, nil, writeOut{}, err
 		}
 		return true, nil, writeOut{}, nil
@@ -201,7 +214,8 @@ func (wt *writeTools) gate(req *mcp.CallToolRequest, tool string, scanID int, ha
 		out.Message = "The user declined. Nothing was changed."
 		return false, nil, out, nil
 	case "changed":
-		out.Message = "The scan changed while the user was being asked, so nothing was changed. Call again for the new plan."
+		out.Message = "The scan changed while the user was being asked, or the answer expired or was already used, so " +
+			"nothing was changed. Call again for the new plan."
 		return false, nil, out, nil
 	}
 	out.DryRun = true
@@ -224,8 +238,11 @@ func (wt *writeTools) done(tool string, scanID int, targets string, err error) (
 		outcome, detail = "failed", err.Error()
 	}
 	rerr := wt.audit.Record(safety.Entry{Scanner: wt.c.Host(), Tool: tool, ScanID: scanID, Targets: targets, Outcome: outcome, Detail: detail})
-	if rerr != nil && err == nil {
+	switch {
+	case rerr != nil && err == nil:
 		warning = "It was done, but the audit log couldn't record that (the attempt is recorded): " + rerr.Error()
+	case rerr != nil:
+		err = fmt.Errorf("%w (the attempt is in the audit log, but its failure couldn't be recorded: %v)", err, rerr)
 	}
 	return warning, err
 }
@@ -256,10 +273,18 @@ func (wt *writeTools) create(ctx context.Context, req *mcp.CallToolRequest, in c
 	}
 	tpl, err := findTemplate(templates, in.Template)
 	if err != nil {
-		return nil, writeOut{}, err
+		return nil, writeOut{}, wt.refuse("scan_create", 0, in.Targets, err)
 	}
 	plan := fmt.Sprintf("Create a %q scan named %q against %s. It's created disabled and isn't launched.", tpl.Title, in.Name, in.Targets)
-	if ok, res, out, err := wt.gate(req, "scan_create", 0, true, in.Targets, plan, in.Confirm, in.ConfirmToken); !ok {
+	if in.FolderID > 0 {
+		plan += fmt.Sprintf(" It goes in folder %d.", in.FolderID)
+	}
+	if d := strings.TrimSpace(in.Description); d != "" {
+		plan += fmt.Sprintf(" Its description: %q.", d)
+	}
+	// The plan names the folder and description, and the version holds them exactly.
+	version := fmt.Sprintf("%s\x00%d\x00%s", tpl.UUID, in.FolderID, in.Description)
+	if ok, res, out, err := wt.gate(req, "scan_create", 0, true, in.Targets, plan, version, in.Confirm, in.ConfirmToken); !ok {
 		return res, out, err
 	}
 	id, err := wt.c.CreateScan(ctx, nessus.NewScan{TemplateUUID: tpl.UUID, Name: in.Name, Targets: in.Targets, Description: in.Description, FolderID: in.FolderID})
@@ -301,11 +326,12 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 	if err != nil {
 		return nil, writeOut{}, scannerError(err, fmt.Sprintf("scan %d", in.ScanID))
 	}
-	var targets string
+	var targets, version string
 	if len(in.AltTargets) > 0 {
 		for i, t := range in.AltTargets {
 			if in.AltTargets[i] = strings.TrimSpace(t); in.AltTargets[i] == "" {
-				return nil, writeOut{}, errors.New("alt_targets can't have an empty entry")
+				return nil, writeOut{}, wt.refuse("scan_launch", in.ScanID, strings.Join(in.AltTargets, ", "),
+					errors.New("alt_targets can't have an empty entry"))
 			}
 		}
 		targets = strings.Join(in.AltTargets, ", ")
@@ -316,25 +342,29 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 			return nil, writeOut{}, scannerError(err, fmt.Sprintf("scan %d's configuration", in.ScanID))
 		}
 		if configured.IsAgent {
-			err := fmt.Errorf("scan %d is an agent scan: its agents scan their own hosts, which alt_targets can't limit or "+
-				"the allowlist check. Launch it from the web UI", in.ScanID)
-			if rerr := wt.record("scan_launch", in.ScanID, targets, "refused", err.Error()); rerr != nil {
-				return nil, writeOut{}, rerr
-			}
-			return nil, writeOut{}, err
+			return nil, writeOut{}, wt.refuse("scan_launch", in.ScanID, targets, fmt.Errorf("scan %d is an agent scan: its "+
+				"agents scan their own hosts, which alt_targets can't limit or the allowlist check. Launch it from the web UI", in.ScanID))
 		}
+		version = configured.Fingerprint
 	} else {
 		var err error
-		if targets, err = wt.configuredTargets(ctx, "scan_launch", in.ScanID); err != nil {
+		if targets, version, err = wt.configuredTargets(ctx, "scan_launch", in.ScanID); err != nil {
 			return nil, writeOut{}, err
 		}
 	}
 	switch d.Info.Status {
 	case "running", "pending", "paused", "resuming", "pausing", "stopping", "processing":
-		return nil, writeOut{}, fmt.Errorf("scan %d is %s; it can't be launched again until it finishes", in.ScanID, d.Info.Status)
+		return nil, writeOut{}, wt.refuse("scan_launch", in.ScanID, targets,
+			fmt.Errorf("scan %d is %s; it can't be launched again until it finishes", in.ScanID, d.Info.Status))
 	}
 	plan := fmt.Sprintf("Launch scan %d (%q) now against %s. This sends scan traffic to those targets.", in.ScanID, d.Info.Name, targets)
-	if ok, res, out, err := wt.gate(req, "scan_launch", in.ScanID, true, targets, plan, in.Confirm, in.ConfirmToken); !ok {
+	if len(in.AltTargets) > 0 {
+		plan = fmt.Sprintf("Launch scan %d (%q) now against %s, given as alt_targets instead of its own targets. This "+
+			"sends scan traffic to those targets.", in.ScanID, d.Info.Name, targets)
+	}
+	// The version is the scan's settings, so editing them, such as its policy or
+	// credentials, invalidates a confirmation.
+	if ok, res, out, err := wt.gate(req, "scan_launch", in.ScanID, true, targets, plan, version, in.Confirm, in.ConfirmToken); !ok {
 		return res, out, err
 	}
 	run, err := wt.c.LaunchScan(ctx, in.ScanID, in.AltTargets)
@@ -346,12 +376,12 @@ func (wt *writeTools) launch(ctx context.Context, req *mcp.CallToolRequest, in l
 		Message: "Launched. Follow its progress with scan_details."}, nil
 }
 
-// configuredTargets returns the scan's configured text targets, or a refusal when some of
-// its targets can't be checked against the allowlist.
-func (wt *writeTools) configuredTargets(ctx context.Context, tool string, scanID int) (string, error) {
+// configuredTargets returns the scan's configured text targets and a fingerprint of its
+// settings, or a refusal when some of its targets can't be checked against the allowlist.
+func (wt *writeTools) configuredTargets(ctx context.Context, tool string, scanID int) (string, string, error) {
 	t, err := wt.c.Targets(ctx, scanID)
 	if err != nil {
-		return "", scannerError(err, fmt.Sprintf("scan %d's configuration", scanID))
+		return "", "", scannerError(err, fmt.Sprintf("scan %d's configuration", scanID))
 	}
 	text := strings.TrimSpace(t.Text)
 	reason := t.Unverifiable
@@ -359,13 +389,10 @@ func (wt *writeTools) configuredTargets(ctx context.Context, tool string, scanID
 		reason = "it has no text targets"
 	}
 	if reason != "" {
-		err := fmt.Errorf("scan %d's targets can't be checked against the allowlist (%s). Pass alt_targets, or use the web UI", scanID, reason)
-		if rerr := wt.record(tool, scanID, text, "refused", err.Error()); rerr != nil {
-			return "", rerr
-		}
-		return "", err
+		return "", "", wt.refuse(tool, scanID, text,
+			fmt.Errorf("scan %d's targets can't be checked against the allowlist (%s). Pass alt_targets, or use the web UI", scanID, reason))
 	}
-	return text, nil
+	return text, t.Fingerprint, nil
 }
 
 // ---- scan_pause, scan_resume, scan_stop
@@ -396,7 +423,8 @@ func (wt *writeTools) control(action string) mcp.ToolHandlerFor[controlIn, write
 			allowed = []string{"running", "paused", "pending"}
 		}
 		if !contains(allowed, d.Info.Status) {
-			return nil, writeOut{}, fmt.Errorf("scan %d is %s, so it can't be %s", in.ScanID, cmp.Or(d.Info.Status, "not running"), pastTense(action))
+			return nil, writeOut{}, wt.refuse(tool, in.ScanID, "",
+				fmt.Errorf("scan %d is %s, so it can't be %s", in.ScanID, cmp.Or(d.Info.Status, "not running"), pastTense(action)))
 		}
 		plan := fmt.Sprintf("%s scan %d (%q), which is %s.", strings.ToUpper(action[:1])+action[1:], in.ScanID, d.Info.Name, d.Info.Status)
 		if action == "stop" {
@@ -405,16 +433,16 @@ func (wt *writeTools) control(action string) mcp.ToolHandlerFor[controlIn, write
 		// Resuming restarts traffic, so its targets are re-checked against the allowlist:
 		// the configured ones, and the paused run's own, which differ when it was launched
 		// with alt_targets or the scan was edited after it started. Both must be allowed.
-		targets := ""
+		targets, version := "", ""
 		if action == "resume" {
-			if targets, err = wt.configuredTargets(ctx, tool, in.ScanID); err != nil {
+			if targets, version, err = wt.configuredTargets(ctx, tool, in.ScanID); err != nil {
 				return nil, writeOut{}, err
 			}
 			if run := strings.TrimSpace(d.Info.Targets); run != "" && run != targets {
 				targets += ", " + run
 			}
 		}
-		if ok, res, out, err := wt.gate(req, tool, in.ScanID, action == "resume", targets, plan, in.Confirm, in.ConfirmToken); !ok {
+		if ok, res, out, err := wt.gate(req, tool, in.ScanID, action == "resume", targets, plan, version, in.Confirm, in.ConfirmToken); !ok {
 			return res, out, err
 		}
 		err = wt.c.ControlScan(ctx, in.ScanID, action)

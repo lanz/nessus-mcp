@@ -23,9 +23,11 @@ const maxApprovals = 64
 
 // approvals ties a write tool's confirmation to the exact plan the user saw. A plan's
 // digest is an HMAC, under a key made when the server starts, of the tool, the scan,
-// its checked targets, and the plan's text. A dry run issues a single-use token for
-// its digest, which the confirming call must bring back; a prompt carries the digest
-// as its request state. Either way, a confirmation counts only for the same plan.
+// its checked targets, the plan's text, and a version of everything else the action
+// depends on (the scan's settings, or the new scan's other arguments). A dry run issues
+// a single-use token for its digest, which the confirming call must bring back; a
+// prompt carries such a token as its request state. Either way, a confirmation counts
+// once, for 10 minutes, and only for the same plan.
 type approvals struct {
 	key []byte
 	now func() time.Time
@@ -48,9 +50,9 @@ func newApprovals() *approvals {
 }
 
 // digest identifies a plan.
-func (a *approvals) digest(tool string, scanID int, targets, plan string) string {
+func (a *approvals) digest(tool string, scanID int, targets, plan, version string) string {
 	m := hmac.New(sha256.New, a.key)
-	fmt.Fprintf(m, "%s\x00%d\x00%s\x00%s", tool, scanID, targets, plan)
+	fmt.Fprintf(m, "%s\x00%d\x00%s\x00%s\x00%s", tool, scanID, targets, plan, version)
 	return hex.EncodeToString(m.Sum(nil))
 }
 
@@ -90,9 +92,4 @@ func (a *approvals) redeem(token, digest string) bool {
 	}
 	delete(a.issued, token)
 	return a.now().Before(ap.expires) && subtle.ConstantTimeCompare([]byte(ap.digest), []byte(digest)) == 1
-}
-
-// sameDigest compares a prompt's echoed request state with a plan's digest.
-func sameDigest(state, digest string) bool {
-	return subtle.ConstantTimeCompare([]byte(state), []byte(digest)) == 1
 }

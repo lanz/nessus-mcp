@@ -89,6 +89,46 @@ func remotePath(abs string) bool {
 	return strings.HasPrefix(v, `\\`) || strings.HasPrefix(v, "//")
 }
 
+// maxLinkDepth bounds how many links linksToRemote follows, as the OS does.
+const maxLinkDepth = 40
+
+// linksToRemote reports whether a symbolic link in the path, or one it leads to, points
+// at a network or device path that the configured folders don't include. It reads the
+// links without following them, so the share is never contacted.
+func (rf *reportFiles) linksToRemote(abs string, depth int) bool {
+	if depth > maxLinkDepth {
+		return true // a loop, or too deep to check: refuse
+	}
+	vol := filepath.VolumeName(abs)
+	parts := strings.Split(strings.TrimPrefix(abs[len(vol):], string(filepath.Separator)), string(filepath.Separator))
+	prefix := vol + string(filepath.Separator)
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		prefix = filepath.Join(prefix, part)
+		info, err := os.Lstat(prefix)
+		if err != nil {
+			return false // the rest doesn't exist; resolving it fails later
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, err := os.Readlink(prefix)
+		if err != nil {
+			return false
+		}
+		if !filepath.IsAbs(target) && filepath.VolumeName(target) == "" {
+			target = filepath.Join(filepath.Dir(prefix), target)
+		}
+		if remotePath(target) && !(len(rf.dirs) > 0 && rf.allowed(target)) {
+			return true
+		}
+		return rf.linksToRemote(target, depth+1) // the rest of the path is under the target
+	}
+	return false
+}
+
 func realPath(p string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -109,6 +149,11 @@ func (rf *reportFiles) resolve(p string) (string, os.FileInfo, error) {
 	abs, err := rf.precheck(p)
 	if err != nil {
 		return "", nil, err
+	}
+	// Resolving a link opens what it points to, so a link to a network share is
+	// refused before it's followed.
+	if rf.linksToRemote(abs, 0) {
+		return "", nil, errors.New("network and device paths aren't read; copy the report to this computer")
 	}
 	real, err := realPath(abs)
 	if err != nil {
@@ -203,12 +248,18 @@ func (rf *reportFiles) list(dir string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		if rf.linksToRemote(abs, 0) {
+			return nil, errors.New("network and device paths aren't read; copy the reports to this computer")
+		}
 		real, err := realPath(abs)
 		if err != nil {
 			return nil, fmt.Errorf("can't open directory %s", filepath.Base(dir))
 		}
 		if len(rf.dirs) > 0 && !slices.ContainsFunc(rf.dirs, func(d string) bool { return within(d, real) }) {
 			return nil, errOutside(dir)
+		}
+		if remotePath(real) && len(rf.dirs) == 0 { // a link to a share
+			return nil, errors.New("network and device paths aren't read; copy the reports to this computer")
 		}
 		dirs = []string{real}
 	}

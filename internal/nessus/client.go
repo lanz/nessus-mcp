@@ -62,6 +62,18 @@ type Client struct {
 	sleep   func(context.Context, time.Duration) error // replaced in tests
 }
 
+// String names the client by its scanner. It's what fmt prints for a client, with %v,
+// %+v, %s, and %#v alike, so printing one never shows its API keys.
+func (c *Client) String() string {
+	if c == nil {
+		return "nessus.Client(nil)"
+	}
+	return "nessus.Client(" + c.Host() + ")"
+}
+
+// GoString is String, for %#v.
+func (c *Client) GoString() string { return c.String() }
+
 // New validates cfg and returns a client. It makes no requests.
 func New(cfg Config) (*Client, error) {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(cfg.URL), "/"))

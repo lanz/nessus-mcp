@@ -147,11 +147,13 @@ func configEnv(prefix string, getenv func(string) string) map[string]string {
 }
 
 // profileEnv is the environment the client gives the server when a profile holds the
-// scanner's settings: only the report folders, when they're set here.
+// scanner's settings: only the report and export folders, when they're set here.
 func profileEnv(getenv func(string) string) map[string]string {
 	env := map[string]string{}
-	if d := strings.TrimSpace(getenv("NESSUS_MCP_REPORT_DIRS")); d != "" {
-		env["NESSUS_MCP_REPORT_DIRS"] = d
+	for _, name := range []string{"NESSUS_MCP_REPORT_DIRS", "NESSUS_MCP_EXPORT_DIR"} {
+		if d := strings.TrimSpace(getenv(name)); d != "" {
+			env[name] = d
+		}
 	}
 	return env
 }
@@ -256,16 +258,23 @@ func devinConfigPath() string {
 	return "~/.config/devin/mcp_config.json"
 }
 
-// shellQuote quotes a word for a POSIX shell, and for PowerShell and cmd when it has
-// no quotes of its own, only when it needs it.
-func shellQuote(s string) string {
+// shellQuote quotes a word for the shell config's commands are pasted into, only when it
+// needs it: a POSIX shell, or on Windows, PowerShell.
+func shellQuote(s string) string { return quoteFor(s, runtime.GOOS == "windows") }
+
+func quoteFor(s string, powerShell bool) string {
 	if s != "" && !strings.ContainsAny(s, " \t'\"$`\\!&|;<>()*?[]#~%") {
 		return s
 	}
 	// Double quotes, which PowerShell and cmd read too, unless the word has something a
-	// POSIX shell would expand inside them.
+	// shell would expand inside them.
 	if !strings.ContainsAny(s, "\"$`") {
 		return `"` + s + `"`
+	}
+	// Single quotes take everything literally. A single quote inside is doubled in
+	// PowerShell, and closed, escaped, and reopened in a POSIX shell.
+	if powerShell {
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

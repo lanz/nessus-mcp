@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,4 +207,55 @@ func TestRealReports(t *testing.T) {
 			t.Errorf("%s: empty parse", filepath.Base(name))
 		}
 	}
+}
+
+// One huge element is refused rather than read into memory whole.
+func TestHugeTextIsRefused(t *testing.T) {
+	head := `<?xml version="1.0"?><NessusClientData_v2><Report name="r"><ReportHost name="h"><HostProperties></HostProperties>` +
+		`<ReportItem port="0" svc_name="general" protocol="tcp" severity="0" pluginID="1" pluginName="p" pluginFamily="f"><description>`
+	tail := `</description></ReportItem></ReportHost></Report></NessusClientData_v2>`
+	huge := io.MultiReader(strings.NewReader(head), io.LimitReader(repeatReader('a'), MaxTextRun+1), strings.NewReader(tail))
+	if _, err := Parse(huge); !errors.Is(err, ErrTextTooLarge) {
+		t.Errorf("Parse: %v", err)
+	}
+	// Just under the limit is fine.
+	fine := io.MultiReader(strings.NewReader(head), io.LimitReader(repeatReader('a'), 1<<20), strings.NewReader(tail))
+	if _, err := Parse(fine); err != nil {
+		t.Errorf("Parse, 1 MiB: %v", err)
+	}
+}
+
+// PluginOutput cuts each block, and stops keeping blocks once it holds enough.
+func TestPluginOutputIsBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><NessusClientData_v2><Report name="r"><ReportHost name="h"><HostProperties></HostProperties>`)
+	block := strings.Repeat("x", MaxOutputBlock+10)
+	for port := range 12 {
+		fmt.Fprintf(&b, `<ReportItem port="%d" svc_name="s" protocol="tcp" severity="0" pluginID="7" pluginName="p" pluginFamily="f">`+
+			`<plugin_output>%s</plugin_output></ReportItem>`, port+1, block)
+	}
+	b.WriteString(`</ReportHost></Report></NessusClientData_v2>`)
+	out, err := PluginOutput(strings.NewReader(b.String()), "h", 7, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := 0
+	for _, o := range out {
+		if len(o.Text) > MaxOutputBlock {
+			t.Errorf("port %d kept %d bytes", o.Port, len(o.Text))
+		}
+		kept += len(o.Text)
+	}
+	if len(out) != MaxOutputKept/MaxOutputBlock || kept > MaxOutputKept {
+		t.Errorf("kept %d blocks, %d bytes", len(out), kept)
+	}
+}
+
+type repeatReader byte
+
+func (r repeatReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(r)
+	}
+	return len(p), nil
 }

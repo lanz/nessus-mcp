@@ -428,3 +428,17 @@ func TestIsTransient(t *testing.T) {
 		}
 	}
 }
+
+// Printing a client, however it's formatted, never shows its keys.
+func TestClientPrintsNoKeys(t *testing.T) {
+	c, err := New(Config{URL: "https://scanner.example.com:8834", AccessKey: "access-secret-1", SecretKey: "secret-secret-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"%v", "%+v", "%s", "%#v"} {
+		out := fmt.Sprintf(format, c) + fmt.Sprintf(format, struct{ C *Client }{c})
+		if strings.Contains(out, "secret-") || !strings.Contains(out, "scanner.example.com") {
+			t.Errorf("%s: %s", format, out)
+		}
+	}
+}

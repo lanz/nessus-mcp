@@ -65,16 +65,31 @@ func TestManifest(t *testing.T) {
 	if len(cfg) != len(order) {
 		t.Errorf("settings %v, want %v", cfg, order)
 	}
-	env := m["server"].(map[string]any)["mcp_config"].(map[string]any)["env"].(map[string]string)
+	mcpConfig := m["server"].(map[string]any)["mcp_config"].(map[string]any)
+	env := mcpConfig["env"].(map[string]string)
 	ref := regexp.MustCompile(`^\$\{user_config\.([a-z_]+)\}$`)
 	used := map[string]bool{}
-	// The write tools come only from a profile, which the extension names.
+	// The write tools come only from a profile, which the extension names: the write
+	// settings are empty, so the environment Claude Desktop starts with can't set them.
 	if env["NESSUS_PROFILE"] != "${user_config.profile}" {
 		t.Errorf("NESSUS_PROFILE = %q, want the profile setting", env["NESSUS_PROFILE"])
 	}
+	for _, k := range []string{"NESSUS_MCP_ENABLE_WRITES", "NESSUS_MCP_ALLOWED_TARGETS", "NESSUS_MCP_AUDIT_LOG"} {
+		if v, ok := env[k]; !ok || v != "" {
+			t.Errorf("%s = %q (set %v), want empty", k, v, ok)
+		}
+	}
+	// Each platform's launch is complete: the same arguments and environment.
+	for platform, o := range mcpConfig["platform_overrides"].(map[string]any) {
+		launch := o.(map[string]any)
+		if args, _ := launch["args"].([]string); !slices.Equal(args, []string{"serve"}) || launch["env"] == nil ||
+			!strings.HasSuffix(launch["command"].(string), Bin(platform)) {
+			t.Errorf("%s launch: %+v", platform, launch)
+		}
+	}
 	for k, v := range env {
 		if strings.Contains(k, "WRITES") || strings.Contains(k, "ALLOWED") || strings.Contains(k, "AUDIT") {
-			t.Errorf("the extension sets %s", k)
+			continue // empty, checked above
 		}
 		sub := ref.FindStringSubmatch(v)
 		if sub == nil || cfg[sub[1]] == nil {

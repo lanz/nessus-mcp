@@ -136,8 +136,27 @@ func manifest(version string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	command := func(platform string) map[string]any {
-		return map[string]any{"command": "${__dirname}/" + Bin(platform)}
+	env := map[string]string{
+		"NESSUS_URL":             "${user_config.scanner_url}",
+		"NESSUS_ACCESS_KEY":      "${user_config.access_key}",
+		"NESSUS_SECRET_KEY":      "${user_config.secret_key}",
+		"NESSUS_CA_BUNDLE":       "${user_config.ca_bundle}",
+		"NESSUS_INSECURE":        "${user_config.insecure}",
+		"NESSUS_MCP_REPORT_DIRS": "${user_config.report_dir}",
+		"NESSUS_MCP_EXPORT_DIR":  "${user_config.export_dir}",
+		// A named profile takes precedence over the settings above.
+		"NESSUS_PROFILE": "${user_config.profile}",
+		// The write tools come only from a profile that turns them on: these are empty,
+		// so write settings in the environment Claude Desktop starts with don't apply,
+		// and a profile's own write settings take precedence over them.
+		"NESSUS_MCP_ENABLE_WRITES":   "",
+		"NESSUS_MCP_ALLOWED_TARGETS": "",
+		"NESSUS_MCP_AUDIT_LOG":       "",
+	}
+	// Each platform's launch is complete in itself, the command, its arguments, and its
+	// environment, rather than relying on a client merging it with the default.
+	launch := func(platform string) map[string]any {
+		return map[string]any{"command": "${__dirname}/" + Bin(platform), "args": []string{"serve"}, "env": env}
 	}
 	return map[string]any{
 		"manifest_version": "0.3",
@@ -165,21 +184,10 @@ func manifest(version string) (map[string]any, error) {
 			"mcp_config": map[string]any{
 				"command": "${__dirname}/" + Bin("darwin"),
 				"args":    []string{"serve"},
-				"env": map[string]string{
-					"NESSUS_URL":             "${user_config.scanner_url}",
-					"NESSUS_ACCESS_KEY":      "${user_config.access_key}",
-					"NESSUS_SECRET_KEY":      "${user_config.secret_key}",
-					"NESSUS_CA_BUNDLE":       "${user_config.ca_bundle}",
-					"NESSUS_INSECURE":        "${user_config.insecure}",
-					"NESSUS_MCP_REPORT_DIRS": "${user_config.report_dir}",
-					"NESSUS_MCP_EXPORT_DIR":  "${user_config.export_dir}",
-					// A named profile takes precedence over the settings above. The write
-					// tools come only from a profile that turns them on.
-					"NESSUS_PROFILE": "${user_config.profile}",
-				},
+				"env":     env,
 				"platform_overrides": map[string]any{
-					"win32": command("win32"),
-					"linux": command("linux"),
+					"win32": launch("win32"),
+					"linux": launch("linux"),
 				},
 			},
 		},

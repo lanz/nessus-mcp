@@ -9,9 +9,6 @@ An [MCP](https://modelcontextprotocol.io) server for a local Tenable Nessus scan
 machine, talks only to the scanner you configure, and works with any MCP client and any
 model, including local ones.
 
-> **Status: in development.** The offline report tools, the read-only scanner tools and
-> the gated write tools for Nessus Manager all work against live scanners.
-
 This is a community project. It isn't an official Tenable product or supported by Tenable
 Support. Report problems in this repository's issues.
 

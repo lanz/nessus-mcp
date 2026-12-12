@@ -35,6 +35,9 @@ func TestAllowlist(t *testing.T) {
 		}
 	}
 	refused := []string{
+		// IPv6 zones, whose text after the % netip doesn't check.
+		"2001:db8::1%eth0", "2001:db8::1%x/0", "2001:db8::1%eth0-2001:db8:ffff::1", "2001:db8::1%;8.8.8.8",
+		"2001:db8::1% 8.8.8.8",
 		"192.0.2.0/23",               // larger than the allowlist
 		"203.0.113.200",              //
 		"198.51.100.9-198.51.100.12", // starts outside
@@ -105,7 +108,8 @@ func TestAllowlistForms(t *testing.T) {
 
 func TestAllowlistParseErrors(t *testing.T) {
 	for _, s := range []string{"", " , ", "192.0.2.0/33", "192.0.2.300", "*.", "*.-bad", "bad_host!", "192.0.2.5-192.0.2.1",
-		"192.0.2.5/6.1", "192.0.2.20-10", "192.0.2.256-300", "*", "10.*.*.*", "192.0.2.0/24/25"} {
+		"192.0.2.5/6.1", "192.0.2.20-10", "192.0.2.256-300", "*", "10.*.*.*", "192.0.2.0/24/25",
+		"2001:db8::/64%eth0", "fe80::1%eth0", "2001:db8::1%x-2001:db8::9"} {
 		if _, err := ParseAllowlist(s); err == nil {
 			t.Errorf("%q parsed", s)
 		}

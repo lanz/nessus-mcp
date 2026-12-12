@@ -33,6 +33,8 @@ func RegisterPrompts(s *mcp.Server, sc *Scanner) {
 		caps, _ := sc.effective()
 		return caps != nil && caps.ScanAPI
 	}
+	// exportTools reports whether scan_export is offered too: it needs an export folder.
+	exportTools := func() bool { return scanTools() && sc.ExportDir != "" && sc.ExportErr == nil }
 	s.AddPrompt(&mcp.Prompt{
 		Name: "triage-scan", Title: "Triage a scan",
 		Description: "Prioritize a scan's findings: what to fix first, on which hosts, and why.",
@@ -69,19 +71,29 @@ func RegisterPrompts(s *mcp.Server, sc *Scanner) {
 		if before == "" {
 			return nil, fmt.Errorf("the what-changed prompt needs before")
 		}
-		var how string
+		var how, later string
 		switch _, err := strconv.Atoi(before); {
 		case after != "":
 			how = fmt.Sprintf("Compare %s (before) with %s (after) using report_compare.", before, after)
-		case err == nil && scanTools():
+			later = after
+		case err == nil && exportTools():
 			how = fmt.Sprintf("Find scan %s's last two runs with scan_details, export each with scan_export and its history_id, "+
 				"and compare the two files with report_compare.", before)
+			later = "the later export"
+		case err == nil && scanTools():
+			// The runs have to be exported to be compared, and scan_export needs a folder.
+			return nil, fmt.Errorf("comparing scan %s's last two runs needs scan_export, which needs an export folder "+
+				"(`nessus-mcp setup` saves one, or set NESSUS_MCP_EXPORT_DIR); or export them from the web UI and give "+
+				"before and after as the two .nessus files", before)
 		default:
 			return nil, fmt.Errorf("give after: the later .nessus file to compare with %s", before)
 		}
-		return prompt("What changed between two Nessus scans", how+" Summarize the new findings (most severe first), the "+
-			"ones that were fixed, and the serious ones still open, with the hosts each affects. Note hosts that appear in "+
-			"only one scan, since a missing host can look like a fix."+untrusted), nil
+		// report_compare counts the findings still open but doesn't list them, so the later
+		// report is searched for the serious ones.
+		return prompt("What changed between two Nessus scans", how+" Summarize the new findings (most severe first) and "+
+			"the ones that were fixed, with the hosts each affects. Then list the serious findings still open with "+
+			"report_findings on "+later+" (min_severity high), leaving out the new ones. Note hosts that appear in only "+
+			"one scan, since a missing host can look like a fix."+untrusted), nil
 	})
 	registerAgentPrompt(s, sc)
 }

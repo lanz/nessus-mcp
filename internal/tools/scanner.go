@@ -92,7 +92,12 @@ func (sc *Scanner) waitingLocked() bool {
 func (sc *Scanner) effective() (caps *nessus.Capabilities, waiting bool) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
-	if sc.waitingLocked() {
+	switch {
+	case sc.ConfigErr != nil:
+		// The scanner the settings name can't be used: offer none, even if a client and
+		// capabilities were set from somewhere else.
+		return nil, false
+	case sc.waitingLocked():
 		return assumed, true
 	}
 	return sc.Caps, false

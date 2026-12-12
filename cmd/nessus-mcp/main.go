@@ -156,27 +156,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 	if byHand {
 		logs = io.Discard
 	}
-	src, err := resolveSource(*prefix, *profile, getenv)
-	if err != nil {
-		// The report tools still work; server_status says why the scanner's missing.
-		fmt.Fprintln(stderr, server.Name+":", err)
-	}
-	// A profile can set the folders; src answers from the environment otherwise.
-	reportDirs := filepath.SplitList(src.getenv("NESSUS_MCP_REPORT_DIRS"))
-	scanner := connect(ctx, src, logs)
-	if err != nil {
-		scanner.ConfigErr = err
-	}
-	scanner.ExportDir, scanner.ExportErr = tools.ExportDir(src.getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
-	if scanner.ExportErr != nil {
-		fmt.Fprintln(stderr, server.Name+":", scanner.ExportErr)
-	}
-	scanner.Writes = writes(src)
-	if scanner.Writes.Err != nil {
-		fmt.Fprintln(stderr, server.Name+": writes disabled:", scanner.Writes.Err)
-	} else if scanner.Writes.Enabled {
-		fmt.Fprintf(logs, "%s: write tools requested; audit log %s\n", server.Name, scanner.Writes.Audit.Path())
-	}
+	scanner, src, reportDirs := startScanner(ctx, *prefix, *profile, getenv, logs, stderr)
 	if byHand {
 		launchScreen(stderr, scanner, src)
 	}
@@ -194,6 +174,34 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stdou
 		return 1
 	}
 	return 0
+}
+
+// startScanner resolves the scanner's settings, connects to it, and reads the folders and
+// write settings, for serve. When the settings can't be resolved, such as a named
+// profile that doesn't exist or a config file that can't be read, it connects to no
+// scanner and turns no write tools on, rather than falling back to the environment's
+// scanner, which isn't the one asked for. The report tools still work, with the
+// environment's report folders, and server_status says why the scanner is missing.
+func startScanner(ctx context.Context, prefix, profile string, getenv func(string) string, logs, stderr io.Writer) (*tools.Scanner, source, []string) {
+	src, err := resolveSource(prefix, profile, getenv)
+	// A profile can set the folders; src answers from the environment otherwise.
+	reportDirs := filepath.SplitList(src.getenv("NESSUS_MCP_REPORT_DIRS"))
+	if err != nil {
+		fmt.Fprintln(stderr, server.Name+":", err)
+		return &tools.Scanner{ConfigErr: err, Writes: &tools.Writes{}}, src, reportDirs
+	}
+	scanner := connect(ctx, src, logs)
+	scanner.ExportDir, scanner.ExportErr = tools.ExportDir(src.getenv("NESSUS_MCP_EXPORT_DIR"), reportDirs)
+	if scanner.ExportErr != nil {
+		fmt.Fprintln(stderr, server.Name+":", scanner.ExportErr)
+	}
+	scanner.Writes = writes(src)
+	if scanner.Writes.Err != nil {
+		fmt.Fprintln(stderr, server.Name+": writes disabled:", scanner.Writes.Err)
+	} else if scanner.Writes.Enabled {
+		fmt.Fprintf(logs, "%s: write tools requested; audit log %s\n", server.Name, scanner.Writes.Audit.Path())
+	}
+	return scanner, src, reportDirs
 }
 
 // connect builds the scanner client from its settings (the environment, or a profile)

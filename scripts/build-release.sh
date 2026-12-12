@@ -18,6 +18,25 @@ targets=(
   windows/amd64 windows/arm64
 )
 
+# Reproducible archives: every file has the commit's time (or SOURCE_DATE_EPOCH), and the
+# archives list them sorted, with no owners or build times. GNU tar and touch, as on CI,
+# make them byte for byte the same each build; other tools build the same files without
+# that.
+epoch="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
+gnu=false
+if tar --version 2>/dev/null | grep -q GNU && touch --version >/dev/null 2>&1; then
+  gnu=true
+fi
+stamp() {
+  if $gnu; then
+    find "$1" -exec touch -h -d "@$epoch" {} +
+  fi
+}
+# zipdir DIR OUT zips DIR's contents into OUT, sorted, without extra attributes.
+zipdir() {
+  (cd "$1" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | zip -qX "$2" -@)
+}
+
 rm -rf dist
 mkdir -p dist
 for target in "${targets[@]}"; do
@@ -32,8 +51,11 @@ for target in "${targets[@]}"; do
     -ldflags "-s -w -X github.com/lanz/nessus-mcp/internal/version.Version=$version" \
     -o "$stage/$exe" "./cmd/$cmd"
   cp LICENSE README.md "$stage/"
+  stamp "$stage"
   if [[ "$goos" == windows ]]; then
-    (cd dist && zip -qr "$name.zip" "$name")
+    (cd dist && find "$name" | LC_ALL=C sort | zip -qX "$name.zip" -@)
+  elif $gnu; then
+    tar -C dist --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" -cf - "$name" | gzip -n >"dist/$name.tar.gz"
   else
     tar -C dist -czf "dist/$name.tar.gz" "$name"
   fi
@@ -55,7 +77,8 @@ go run ./scripts/mcpb -version "$version" -out "$bundle/manifest.json"
 cp LICENSE README.md "$bundle/"
 cp docs/images/icon.png "$bundle/icon.png"
 mcpb_file="${cmd}_${version#v}.mcpb"
-(cd "$bundle" && zip -qrX "../$mcpb_file" .)
+stamp "$bundle"
+zipdir "$bundle" "$PWD/dist/$mcpb_file"
 # The Linux binaries, for the container image (see Dockerfile).
 for arch in amd64 arm64; do
   mkdir -p "dist/docker/linux_$arch"

@@ -61,6 +61,12 @@ jobs:
         with:
           go-version: stable
       - run: scripts/build-release.sh v0.0.0-ci
+      - name: Check that the release files are reproducible
+        # A second build from the same commit makes the same files, byte for byte.
+        run: |
+          cp dist/SHA256SUMS "$RUNNER_TEMP/SHA256SUMS.first"
+          scripts/build-release.sh v0.0.0-ci >/dev/null
+          diff "$RUNNER_TEMP/SHA256SUMS.first" dist/SHA256SUMS
       - name: Check the Claude Desktop extension
         run: |
           mkdir -p "$RUNNER_TEMP/mcpb"

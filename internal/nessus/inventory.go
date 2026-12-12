@@ -170,8 +170,10 @@ func (c *Client) Agents(ctx context.Context) ([]Agent, int, error) {
 			return nil, 0, err
 		}
 		all = append(all, out.Agents...)
-		total = max(out.Pagination.Total, len(all))
-		if len(out.Agents) < agentPage || len(all) >= total {
+		// A manager that reports no total is read until a short page.
+		reported := out.Pagination.Total
+		total = max(reported, len(all))
+		if len(out.Agents) < agentPage || (reported > 0 && len(all) >= reported) {
 			break
 		}
 	}

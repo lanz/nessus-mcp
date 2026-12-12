@@ -38,6 +38,26 @@ func TestAgentsPages(t *testing.T) {
 	}
 }
 
+// A manager that reports no total is read until a short page, not just the first page.
+func TestAgentsPagesWithoutTotal(t *testing.T) {
+	const total = agentPage + 7
+	srv := scanner(t, map[string]http.HandlerFunc{
+		"GET /scanners/1/agents": authed(func(w http.ResponseWriter, r *http.Request) {
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			var agents []map[string]any
+			for i := offset; i < min(offset+limit, total); i++ {
+				agents = append(agents, map[string]any{"id": i + 1, "name": fmt.Sprintf("agent-%d", i+1)})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
+		}),
+	})
+	list, n, err := newClient(t, srv, nil).Agents(context.Background())
+	if err != nil || len(list) != total || n != total {
+		t.Errorf("read %d agents, total %d, %v", len(list), n, err)
+	}
+}
+
 // A manager with no agents returns null for them.
 func TestAgentsNone(t *testing.T) {
 	srv := scanner(t, map[string]http.HandlerFunc{

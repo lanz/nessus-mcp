@@ -337,6 +337,21 @@ func (e *ConnectionError) Error() string {
 }
 func (e *ConnectionError) Unwrap() error { return e.Err }
 
+// IsTransient reports whether an error may pass with time alone: the network or DNS
+// failing (as before a VPN connects), a timeout, or the scanner answering with a server
+// error while it starts. A TLS certificate that isn't trusted or doesn't match, a
+// redirect, rejected keys, and answers that aren't from Nessus don't pass that way.
+func IsTransient(err error) bool {
+	var ce *ConnectionError
+	if errors.As(err, &ce) {
+		// A host name that resolves only on a VPN fails as not found, not as temporary.
+		var dnsErr *net.DNSError
+		return ce.Transient || errors.As(ce.Err, &dnsErr)
+	}
+	var e *Error
+	return errors.As(err, &e) && e.Status >= http.StatusInternalServerError
+}
+
 func connectionError(host string, err error) error {
 	ce := &ConnectionError{Host: host, Err: err, Reason: "the connection failed", Transient: true}
 	var unknownAuthority x509.UnknownAuthorityError

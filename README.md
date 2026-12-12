@@ -180,8 +180,8 @@ Every call passes three checks:
    refused even with `alt_targets`, since their agents scan their own hosts.
    - An empty target, such as an empty `alt_targets` entry, is refused.
    - IPv4 addresses written as IPv6 (`::ffff:192.0.2.5`) are refused; write them as IPv4.
-   - Resuming a scan re-checks its configured targets (not the `alt_targets` of the run
-     being resumed, which the scanner doesn't report).
+   - Resuming a scan re-checks its configured targets, and the targets the scanner reports
+     for the paused run, when they differ. Both must be inside the allowlist.
    - Host names are matched by name. The server doesn't resolve them, so the allowlist
      should include every name you expect a scan to use.
    - IPv6 addresses with a zone (`fe80::1%eth0`) are refused, in targets and in the
@@ -355,7 +355,7 @@ settings, so the API keys never pass through a proxy, and it never follows redir
 | `manager` | Nessus Manager | Offered. Write tools too, when enabled |
 | `scan-api` | Professional or Expert whose license includes the scan API | Offered |
 | `restricted` | The license doesn't include the scan API. This is common on Professional and Expert | None. Export scans from the web UI and use the report tools |
-| `unavailable` | A scanner is configured but hasn't answered (unreachable, TLS), or rejected the API keys | Unreachable: every tool the settings could allow, marked "Not available yet" (see below). Rejected keys: none until the keys are fixed and the server restarts |
+| `unavailable` | A scanner is configured but hasn't answered, or can't be used: rejected keys, a TLS certificate that isn't trusted or doesn't match, or an answer that isn't from Nessus | Unreachable (network, DNS, timeout, or the scanner starting up): every tool the settings could allow, marked "Not available yet" (see below). Can't be used: none until the settings are fixed and the server restarts |
 | `offline` | No scanner is configured | None |
 
 The server never works around a license that doesn't include the scan API.
@@ -397,8 +397,10 @@ show the change in the next one.
   tools.
 - **One scanner per server.** Each instance reads one scanner's settings. For another,
   start a second instance with `-env-prefix`.
-- **The license is read at startup.** A change to the scanner's license, or a scanner
-  that was down when the server started, needs a restart.
+- **The license is read once.** A change to the scanner's license needs a restart. A
+  scanner that wasn't reachable when the server started is checked again until it
+  answers (see [Commands](#commands), under **Modes**), but one whose certificate isn't
+  trusted, or that rejects the keys, needs its settings fixed and a restart.
 - **Agents.** `agent_list` reads up to 20,000 agents, and on Nessus Manager 10.12 and
   later, agents and agent groups need an administrator.
 - **Writes on Nessus Manager only.** Scans whose targets can't all be checked (target

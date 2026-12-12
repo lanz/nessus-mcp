@@ -43,7 +43,8 @@ jobs:
           name: dist
           path: dist
           if-no-files-found: error
-          retention-days: 1
+          # Long enough for the release environment's approval, and a re-run of publish.
+          retention-days: 7
 
   # Publishes what build made. It runs no build tools, and runs in the release
   # environment, which can require approval (Settings > Environments > release).
@@ -93,11 +94,20 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME"
-          dist/*.tar.gz dist/*.zip dist/*.mcpb dist/SHA256SUMS dist/nessus-mcp.spdx.json
-          --verify-tag --generate-notes
-          ${{ steps.version.outputs.prerelease == 'true' && '--prerelease' || '' }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        # A re-run of this job, after a later step failed, finds the release already made:
+        # it uploads this run's files to it again, so the job can carry on.
+        run: |
+          files=(dist/*.tar.gz dist/*.zip dist/*.mcpb dist/SHA256SUMS dist/nessus-mcp.spdx.json)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            flags=(--verify-tag --generate-notes)
+            if [[ "$PRERELEASE" == true ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" "${flags[@]}"
+          fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:

@@ -41,7 +41,7 @@ func registerWriteTools(r *registrar) {
 		sc.Writes.Err != nil || sc.Writes.Allow.Empty() || sc.Writes.Audit == nil {
 		return
 	}
-	wt := &writeTools{c: sc.Client, allow: sc.Writes.Allow, audit: sc.Writes.Audit, approvals: newApprovals()}
+	wt := &writeTools{c: sc.Client, allow: sc.Writes.Allow, audit: sc.Writes.Audit, approvals: sc.writeApprovals()}
 	f, tr := false, true
 	write := func(title string, destructive bool) *mcp.ToolAnnotations {
 		d := f
@@ -402,11 +402,16 @@ func (wt *writeTools) control(action string) mcp.ToolHandlerFor[controlIn, write
 		if action == "stop" {
 			plan += " The run ends with partial results."
 		}
-		// Resuming restarts traffic, so its targets are re-checked against the allowlist.
+		// Resuming restarts traffic, so its targets are re-checked against the allowlist:
+		// the configured ones, and the paused run's own, which differ when it was launched
+		// with alt_targets or the scan was edited after it started. Both must be allowed.
 		targets := ""
 		if action == "resume" {
 			if targets, err = wt.configuredTargets(ctx, tool, in.ScanID); err != nil {
 				return nil, writeOut{}, err
+			}
+			if run := strings.TrimSpace(d.Info.Targets); run != "" && run != targets {
+				targets += ", " + run
 			}
 		}
 		if ok, res, out, err := wt.gate(req, tool, in.ScanID, action == "resume", targets, plan, in.Confirm, in.ConfirmToken); !ok {

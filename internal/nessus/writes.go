@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -122,12 +123,7 @@ type ScanTargets struct {
 func (c *Client) Targets(ctx context.Context, scanID int) (*ScanTargets, error) {
 	var ed struct {
 		IsAgent  bool `json:"is_agent"`
-		Settings map[string]struct {
-			Inputs []struct {
-				ID      string `json:"id"`
-				Default any    `json:"default"`
-			} `json:"inputs"`
-		} `json:"settings"`
+		Settings any  `json:"settings"`
 	}
 	if err := c.Get(ctx, fmt.Sprintf("editor/scan/%d", scanID), nil, &ed); err != nil {
 		return nil, err
@@ -136,32 +132,77 @@ func (c *Client) Targets(ctx context.Context, scanID int) (*ScanTargets, error) 
 	if ed.IsAgent {
 		t.Unverifiable = "it's an agent scan"
 	}
-	for _, section := range ed.Settings {
-		for _, in := range section.Inputs {
-			switch in.ID {
-			case "text_targets":
-				t.TextInput = true
-				if s, ok := in.Default.(string); ok {
-					t.Text = s
+	// The editor lists inputs in each settings section, and in the groups and sections
+	// nested inside them, so every level is read: a source of targets in a nested group
+	// is refused like one at the top.
+	var inputs []editorInput
+	collectInputs(ed.Settings, &inputs)
+	// Report the first source of targets that can't be checked in a stable order.
+	slices.SortStableFunc(inputs, func(a, b editorInput) int { return strings.Compare(a.ID, b.ID) })
+	for _, in := range inputs {
+		switch in.ID {
+		case "text_targets":
+			t.TextInput = true
+			if s, ok := in.Default.(string); ok && strings.TrimSpace(s) != "" {
+				if t.Text != "" {
+					t.Text += ", "
 				}
-			default:
-				// Any other source of targets, including ones Nessus adds later, can't be
-				// checked, so it's refused rather than ignored.
-				if !targetInput(in.ID) || empty(in.Default) || t.Unverifiable != "" {
-					continue
-				}
-				what, known := map[string]string{
-					"file_targets": "an uploaded target file", "asset_lists": "asset lists",
-					"target_groups": "target groups", "tag_targets": "tag targets",
-				}[in.ID]
-				if !known {
-					what = "targets from " + in.ID
-				}
-				t.Unverifiable = "it uses " + what
+				t.Text += s
 			}
+		default:
+			// Any other source of targets, including ones Nessus adds later, can't be
+			// checked, so it's refused rather than ignored.
+			if !targetInput(in.ID) || empty(in.Default) || t.Unverifiable != "" {
+				continue
+			}
+			what, known := map[string]string{
+				"file_targets": "an uploaded target file", "asset_lists": "asset lists",
+				"target_groups": "target groups", "tag_targets": "tag targets",
+			}[in.ID]
+			if !known {
+				what = "targets from " + in.ID
+			}
+			t.Unverifiable = "it uses " + what
 		}
 	}
 	return t, nil
+}
+
+// editorInput is one input of the scan editor's settings.
+type editorInput struct {
+	ID      string
+	Default any
+}
+
+// maxEditorDepth bounds how deep collectInputs looks, against a malformed response.
+const maxEditorDepth = 32
+
+// collectInputs appends every input in a scan editor's settings, at any depth: each
+// element of every "inputs" list, wherever one appears.
+func collectInputs(v any, out *[]editorInput) { collectInputsAt(v, out, 0) }
+
+func collectInputsAt(v any, out *[]editorInput, depth int) {
+	if depth > maxEditorDepth {
+		return
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for key, value := range x {
+			if list, ok := value.([]any); ok && key == "inputs" {
+				for _, item := range list {
+					if m, ok := item.(map[string]any); ok {
+						id, _ := m["id"].(string)
+						*out = append(*out, editorInput{ID: id, Default: m["default"]})
+					}
+				}
+			}
+			collectInputsAt(value, out, depth+1)
+		}
+	case []any:
+		for _, item := range x {
+			collectInputsAt(item, out, depth+1)
+		}
+	}
 }
 
 // targetInput reports whether a scan editor input names targets.

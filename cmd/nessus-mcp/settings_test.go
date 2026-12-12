@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/lanz/nessus-mcp/internal/tools"
 )
 
 // TestMain keeps the tests away from the real config file.
@@ -532,6 +534,40 @@ func TestShadowedProfile(t *testing.T) {
 	delete(env, "NESSUS_MCP_CONFIG")
 	if src, _ := resolveSource("NESSUS", "", func(k string) string { return env[k] }); src.shadowed != "" {
 		t.Errorf("no file: %+v", src)
+	}
+}
+
+// A named profile that can't be used means no scanner, and no write tools: never the
+// environment's scanner and write settings, which weren't asked for.
+func TestServeProfileError(t *testing.T) {
+	good := fakeScanner(t, true)
+	path := writeSettings(t, Settings{Profiles: map[string]Profile{"lab": {URL: "https://lab:8834", AccessKey: "a", SecretKey: "b"}}})
+	env := map[string]string{
+		"NESSUS_MCP_CONFIG": path, "NESSUS_URL": good.URL, "NESSUS_ACCESS_KEY": "x", "NESSUS_SECRET_KEY": "y",
+		"NESSUS_INSECURE": "true", "NESSUS_MCP_ENABLE_WRITES": "true", "NESSUS_MCP_ALLOWED_TARGETS": "0.0.0.0/0",
+	}
+	getenv := func(k string) string { return env[k] }
+	for name, profile := range map[string]string{"-profile": "labb", "NESSUS_PROFILE": ""} {
+		if profile == "" {
+			env["NESSUS_PROFILE"] = "labb"
+		}
+		var errOut strings.Builder
+		sc, _, _ := startScanner(context.Background(), "NESSUS", profile, getenv, io.Discard, &errOut)
+		if sc.Client != nil || sc.Caps != nil || sc.ConfigErr == nil || !strings.Contains(sc.ConfigErr.Error(), "no labb profile") {
+			// Never print the client: it holds the API keys.
+			t.Errorf("%s: client set %v, caps %+v, error %v", name, sc.Client != nil, sc.Caps, sc.ConfigErr)
+		}
+		if sc.Writes == nil || sc.Writes.Enabled {
+			t.Errorf("%s: writes %+v", name, sc.Writes)
+		}
+		if sc.Mode() != tools.ModeUnavailable || !strings.Contains(errOut.String(), "no labb profile") {
+			t.Errorf("%s: mode %s, stderr %q", name, sc.Mode(), errOut.String())
+		}
+		for _, g := range sc.ToolGroups() {
+			if g.Available && g.Name != "report" {
+				t.Errorf("%s: %s offered", name, g.Name)
+			}
+		}
 	}
 }
 

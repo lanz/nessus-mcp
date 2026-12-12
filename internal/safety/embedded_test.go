@@ -12,7 +12,9 @@ func TestIPv4InIPv6IsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []string{"::ffff:8.8.8.8", "::ffff:808:808", "::8.8.8.8", "::ffff:0:0/96", "::ffff:8.8.8.0-::ffff:8.8.8.9", "::/64"} {
+	for _, target := range []string{"::ffff:8.8.8.8", "::ffff:808:808", "::8.8.8.8", "::ffff:0:0/96", "::ffff:8.8.8.0-::ffff:8.8.8.9", "::/64",
+		// NAT64, which a gateway turns into the IPv4 address inside.
+		"64:ff9b::808:808", "64:ff9b::8.8.8.8", "64:ff9b::/96", "64:ff9b:1::808:808", "64:ff9b::/32"} {
 		if a.Check(target) == nil {
 			t.Errorf("%s was allowed", target)
 		}

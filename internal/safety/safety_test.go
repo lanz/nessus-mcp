@@ -106,6 +106,27 @@ func TestAllowlistForms(t *testing.T) {
 	}
 }
 
+// A host name or wildcard domain in the allowlist ending in a dot means the same name.
+func TestAllowlistTrailingDot(t *testing.T) {
+	a, err := ParseAllowlist("scan.example.com., *.lab.example.net.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"scan.example.com", "scan.example.com.", "SCAN.example.com", "web.lab.example.net", "web.lab.example.net."} {
+		if err := a.Check(target); err != nil {
+			t.Errorf("%s: %v", target, err)
+		}
+	}
+	for _, target := range []string{"lab.example.net", "other.example.com"} {
+		if a.Check(target) == nil {
+			t.Errorf("%s was allowed", target)
+		}
+	}
+	if got := a.String(); got != "scan.example.com, *.lab.example.net" {
+		t.Errorf("read as %q", got)
+	}
+}
+
 func TestAllowlistParseErrors(t *testing.T) {
 	for _, s := range []string{"", " , ", "192.0.2.0/33", "192.0.2.300", "*.", "*.-bad", "bad_host!", "192.0.2.5-192.0.2.1",
 		"192.0.2.5/6.1", "192.0.2.20-10", "192.0.2.256-300", "*", "10.*.*.*", "192.0.2.0/24/25",

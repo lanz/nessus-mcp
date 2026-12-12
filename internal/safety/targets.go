@@ -42,8 +42,9 @@ func ParseAllowlist(s string) (*Allowlist, error) {
 	a := &Allowlist{}
 	for _, entry := range split(normalizeList(s)) {
 		if strings.HasPrefix(entry, "*.") {
-			domain := strings.ToLower(entry[1:])
-			if !validHost(domain[1:]) {
+			// A trailing dot (a fully qualified name) means the same domain.
+			domain := strings.ToLower(strings.TrimSuffix(entry[1:], "."))
+			if len(domain) < 2 || !validHost(domain[1:]) {
 				return nil, fmt.Errorf("allowlist entry %q isn't a valid wildcard domain", entry)
 			}
 			a.suffixes = append(a.suffixes, domain)
@@ -67,7 +68,8 @@ func ParseAllowlist(s string) (*Allowlist, error) {
 		if !validHost(entry) {
 			return nil, fmt.Errorf("allowlist entry %q isn't an IP address, CIDR block, range, or host name; %s", entry, formats)
 		}
-		a.hosts = append(a.hosts, strings.ToLower(entry))
+		// Targets are compared without a trailing dot, so the allowlist drops it too.
+		a.hosts = append(a.hosts, strings.ToLower(strings.TrimSuffix(entry, ".")))
 	}
 	if a.Empty() {
 		return nil, errors.New("the target allowlist is empty")
@@ -347,9 +349,14 @@ func addrSpan(s string) (span, bool, error) {
 }
 
 // embedded4 are the IPv6 blocks that carry an IPv4 address: mapped (::ffff:a.b.c.d) and
-// the old compatible form (::a.b.c.d). Nessus may scan the IPv4 address inside, so a
-// target in them would get past an allowlist that only has IPv6 entries.
-var embedded4 = []netip.Prefix{netip.MustParsePrefix("::ffff:0:0/96"), netip.MustParsePrefix("::/96")}
+// the old compatible form (::a.b.c.d), and the NAT64 prefixes. Nessus, or a NAT64
+// gateway, may reach the IPv4 address inside, so a target in them would get past an
+// allowlist that only has IPv6 entries.
+var embedded4 = []netip.Prefix{
+	netip.MustParsePrefix("::ffff:0:0/96"), netip.MustParsePrefix("::/96"),
+	// NAT64 (RFC 6052 and RFC 8215): a gateway turns these into the IPv4 address inside.
+	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"),
+}
 
 // embedsIPv4 reports whether a target's span reaches into embedded4, other than :: and
 // ::1 on their own. Such targets are refused: write them as IPv4.

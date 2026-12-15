@@ -4,8 +4,8 @@
   <img src="docs/images/social-preview.png" alt="A terminal window showing nessus-mcp's help: the Nessus MCP wordmark in yellow, the tagline &quot;Query your Tenable Nessus scanner and .nessus reports from any MCP client&quot;, and what it offers: report tools, scanner reads, Nessus Manager, write tools (off by default), and prompts." width="720">
 </p>
 
-An [MCP](https://modelcontextprotocol.io) server for a self-hosted Tenable Nessus scanner
-(Nessus Manager, Professional, or Expert) and for `.nessus` report files. It runs on your
+An [MCP](https://modelcontextprotocol.io) server for any Tenable Nessus scanner you can
+reach (Nessus Manager, Professional, or Expert) and for `.nessus` report files. It runs on your
 computer, talks only to the scanner you configure, and works with any MCP client and any
 model, including local ones. Ask your AI assistant which hosts have the most critical
 findings, what changed since last week's scan, which scans cover a host, or which agents

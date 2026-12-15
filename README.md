@@ -15,7 +15,6 @@ This is a community project. It isn't an official Tenable product or supported b
 Support. Report problems in this repository's issues.
 
 - [Quick start](#quick-start)
-- [What you get on each edition](#what-you-get-on-each-edition)
 - [Install](#install)
 - [Configuration](#configuration)
 - [Report tools](#report-tools), [scanner tools](#scanner-tools), and [prompts](#prompts)
@@ -43,26 +42,6 @@ Support. Report problems in this repository's issues.
 
 No scanner? Skip steps 2 to 4, and ask about a `.nessus` file instead:
 "Summarize C:\Reports\week1.nessus".
-
-## What you get on each edition
-
-The server reads the scanner's edition and license, and offers only the tools they allow.
-`server_status` (and `doctor`) say which groups are offered, and why.
-
-| | No scanner | Professional or Expert, without the scan API | Professional or Expert, with the scan API | Nessus Manager |
-|---|---|---|---|---|
-| Report tools, and the `triage-scan` and `what-changed` prompts | ✓ | ✓ | ✓ | ✓ |
-| `server_status` | ✓ | ✓ | ✓ | ✓ |
-| Plugin and policy tools | | ✓ | ✓ | ✓ |
-| Scan tools | | | ✓ | ✓ |
-| `scan_export` (with an export folder) | | | ✓ | ✓ |
-| Scanners and agents, and the `stale-agents` prompt | | | | ✓ |
-| Write tools (off unless you turn them on) | | | | ✓ |
-| Mode `server_status` reports | `offline` | `restricted` | `scan-api` | `manager` |
-
-The scan API is part of the Nessus license. Many Professional and Expert licenses don't
-include it, and the server never works around that: export scans as `.nessus` files from
-the web UI, and use the report tools.
 
 ## Install
 
@@ -328,7 +307,7 @@ All of them are read-only and are marked that way for MCP clients.
 ## Scanner tools
 
 With a scanner configured (see [Configuration](#configuration)), the server adds the tools
-its license allows (see [What you get on each edition](#what-you-get-on-each-edition)):
+its license allows (see [which tools each edition gets](#faq)):
 
 | Tool | Needs | What it does |
 |---|---|---|
@@ -543,7 +522,7 @@ license, and the folders, and says what to fix. The most common problems:
   Remove the `NESSUS_` variables from the client's settings, or use what
   `nessus-mcp config -client NAME` prints.
 - **No scan tools:** ask "Which tools do you have?", or run `doctor`, to see why: usually
-  a license without the scan API (see [What you get on each edition](#what-you-get-on-each-edition)).
+  a license without the scan API (see [which tools each edition gets](#faq)).
 
 [Connecting MCP clients](docs/clients.md#troubleshooting) lists more.
 
@@ -577,13 +556,36 @@ license, and the folders, and says what to fix. The most common problems:
   five write tools, on Nessus Manager, which are off unless you turn them on.
 - **Why don't I see the scan tools?** Ask the assistant "Which tools do you have?", or run
   `doctor`: it says which tool groups are offered, and why.
+- **Which tools does my edition get?** It depends on the scanner's edition and license.
+  The server reads them and offers only the tools they allow; `server_status` (and
+  `doctor`) say which groups are offered, and why.
+
+  <details>
+  <summary>The tools on each edition</summary>
+
+  | | No scanner | Professional or Expert, without the scan API | Professional or Expert, with the scan API | Nessus Manager |
+  |---|---|---|---|---|
+  | Report tools, and the `triage-scan` and `what-changed` prompts | ✓ | ✓ | ✓ | ✓ |
+  | `server_status` | ✓ | ✓ | ✓ | ✓ |
+  | Plugin and policy tools | | ✓ | ✓ | ✓ |
+  | Scan tools | | | ✓ | ✓ |
+  | `scan_export` (with an export folder) | | | ✓ | ✓ |
+  | Scanners and agents, and the `stale-agents` prompt | | | | ✓ |
+  | Write tools (off unless you turn them on) | | | | ✓ |
+  | Mode `server_status` reports | `offline` | `restricted` | `scan-api` | `manager` |
+
+  The scan API is part of the Nessus license. Many Professional and Expert licenses don't
+  include it, and the server never works around that: export scans as `.nessus` files from
+  the web UI, and use the report tools.
+
+  </details>
 - **I changed the scanner's license; why didn't the tools change?** The license is read
   when the server starts. Restart it from your MCP client.
 
 ## Limitations
 
 - **Licensed features.** The scan tools need the scan API in the scanner's license (see
-  [What you get on each edition](#what-you-get-on-each-edition)).
+  [which tools each edition gets](#faq)).
 - **One scanner per server.** Each instance reads one scanner's settings. For another,
   start a second instance with `-profile NAME` (or `-env-prefix`).
 - **The license is read once.** A change to the scanner's license needs a restart. A
